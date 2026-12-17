@@ -8,6 +8,7 @@ import '../models/captured_photo.dart';
 import '../services/camera_service.dart';
 import '../services/gallery_service.dart';
 import '../services/image_processor.dart';
+import '../services/metadata_service.dart';
 import 'camera_event.dart';
 import 'camera_state.dart';
 
@@ -16,8 +17,10 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     required this._cameraService,
     required this._imageProcessor,
     required this._galleryService,
+    MetadataService? metadataService,
     DateTime Function()? clock,
-  })  : _clock = clock ?? DateTime.now,
+  })  : _metadataService = metadataService ?? const MetadataService(),
+        _clock = clock ?? DateTime.now,
         super(CameraState.initial()) {
     on<CameraInitialized>(_onInitialized);
     on<VintageCameraSelected>(_onVintageCameraSelected);
@@ -34,6 +37,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   final CameraService _cameraService;
   final ImageProcessor _imageProcessor;
   final GalleryService _galleryService;
+  final MetadataService _metadataService;
   final DateTime Function() _clock;
 
   CameraController? get cameraController => _cameraService.controller;
@@ -46,6 +50,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     Emitter<CameraState> emit,
   ) async {
     emit(state.copyWith(status: CameraStatus.loading, clearError: true));
+    await _metadataService.initializeLocation();
     final recentPhotos = await _safeLoadGallery();
     try {
       await _cameraService.initialize(
@@ -219,6 +224,14 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       final renderedPath = await _imageProcessor.processFile(
         sourcePath: rawPath,
         filter: state.activeFilter,
+        capturedAt: capturedAt,
+      );
+      await _metadataService.writePhotoMetadata(
+        filePath: renderedPath,
+        rawSourcePath: rawPath,
+        camera: state.selectedCamera,
+        lens: state.selectedLens,
+        film: state.selectedFilm,
         capturedAt: capturedAt,
       );
       await _galleryService.saveImage(renderedPath);

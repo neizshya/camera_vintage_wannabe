@@ -32,6 +32,8 @@
 	<string>Aplikasi ini membutuhkan izin untuk menyimpan hasil foto secara otomatis ke Galeri Photos Anda.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Aplikasi ini membutuhkan akses Galeri Photos untuk menghubungkan preview dengan hasil foto yang tersimpan.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Aplikasi ini membutuhkan akses lokasi untuk menyematkan lokasi GPS (geotag) pada metadata foto Anda.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

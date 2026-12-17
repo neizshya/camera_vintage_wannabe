@@ -6,6 +6,7 @@ import 'camera_lens.dart';
 class VintageCamera extends Equatable {
   const VintageCamera({
     required this.id,
+    required this.make,
     required this.name,
     required this.era,
     required this.typeLabel,
@@ -20,6 +21,7 @@ class VintageCamera extends Equatable {
   });
 
   final String id;
+  final String make;
   final String name;
   final String era;
   final String typeLabel;
@@ -44,6 +46,7 @@ class VintageCamera extends Equatable {
   @override
   List<Object?> get props => [
         id,
+        make,
         name,
         era,
         typeLabel,

@@ -11,6 +11,7 @@ import 'package:vintage_camera/models/filter_config.dart';
 import 'package:vintage_camera/services/camera_service.dart';
 import 'package:vintage_camera/services/gallery_service.dart';
 import 'package:vintage_camera/services/image_processor.dart';
+import 'package:vintage_camera/services/metadata_service.dart';
 
 class _MockCameraService extends Mock implements CameraService {}
 
@@ -18,13 +19,19 @@ class _MockImageProcessor extends Mock implements ImageProcessor {}
 
 class _MockGalleryService extends Mock implements GalleryService {}
 
+class _MockMetadataService extends Mock implements MetadataService {}
+
 void main() {
   late _MockCameraService cameraService;
   late _MockImageProcessor imageProcessor;
   late _MockGalleryService galleryService;
+  late _MockMetadataService metadataService;
 
   setUpAll(() {
     registerFallbackValue(FlashMode.off);
+    registerFallbackValue(VintagePresets.canonEos300);
+    registerFallbackValue(VintagePresets.canonEos300.defaultLens);
+    registerFallbackValue(VintagePresets.kodakGold200);
     registerFallbackValue(
       FilterConfig.fromGear(
         camera: VintagePresets.canonEos300,
@@ -39,6 +46,7 @@ void main() {
     cameraService = _MockCameraService();
     imageProcessor = _MockImageProcessor();
     galleryService = _MockGalleryService();
+    metadataService = _MockMetadataService();
 
     when(() => cameraService.isInitialized).thenReturn(true);
     when(() => cameraService.dispose()).thenAnswer((_) async {});
@@ -47,6 +55,17 @@ void main() {
     when(
       () => galleryService.loadRecentPhotos(count: any(named: 'count')),
     ).thenAnswer((_) async => const []);
+    when(() => metadataService.initializeLocation()).thenAnswer((_) async {});
+    when(
+      () => metadataService.writePhotoMetadata(
+        filePath: any(named: 'filePath'),
+        rawSourcePath: any(named: 'rawSourcePath'),
+        camera: any(named: 'camera'),
+        lens: any(named: 'lens'),
+        film: any(named: 'film'),
+        capturedAt: any(named: 'capturedAt'),
+      ),
+    ).thenAnswer((_) async {});
   });
 
   CameraBloc buildBloc({DateTime? fixedNow}) {
@@ -54,6 +73,7 @@ void main() {
       cameraService: cameraService,
       imageProcessor: imageProcessor,
       galleryService: galleryService,
+      metadataService: metadataService,
       clock: () => fixedNow ?? DateTime(2026, 12, 17, 18, 45),
     );
   }
@@ -196,6 +216,16 @@ void main() {
         ),
       ],
       verify: (_) {
+        verify(
+          () => metadataService.writePhotoMetadata(
+            filePath: '/tmp/vintage_1.jpg',
+            rawSourcePath: '/tmp/raw.jpg',
+            camera: VintagePresets.canonEos300,
+            lens: VintagePresets.canonEos300.defaultLens,
+            film: VintagePresets.kodakGold200,
+            capturedAt: DateTime(2026, 12, 17, 18, 45),
+          ),
+        ).called(1);
         verify(() => galleryService.saveImage('/tmp/vintage_1.jpg')).called(1);
       },
     );

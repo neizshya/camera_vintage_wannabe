@@ -8,6 +8,9 @@ class CameraLens extends Equatable {
     required this.focalLength,
     required this.description,
     required this.zoomLevel,
+    this.make,
+    this.focalLengthMm = 35.0,
+    this.aperture = 2.8,
     this.vignetteBoost = 0.0,
     this.softness = 0.0,
     this.chromaticAberration = 0.0,
@@ -27,6 +30,9 @@ class CameraLens extends Equatable {
   final String focalLength;
   final String description;
   final double zoomLevel;
+  final String? make;
+  final double focalLengthMm;
+  final double aperture;
   final double vignetteBoost;
   final double softness;
 
@@ -44,6 +50,9 @@ class CameraLens extends Equatable {
         focalLength,
         description,
         zoomLevel,
+        make,
+        focalLengthMm,
+        aperture,
         vignetteBoost,
         softness,
         chromaticAberration,
