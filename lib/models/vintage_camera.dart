@@ -1,0 +1,59 @@
+import 'package:equatable/equatable.dart';
+
+import 'camera_lens.dart';
+
+/// Represents a 1990s–2000s vintage camera body and its compatible lenses.
+class VintageCamera extends Equatable {
+  const VintageCamera({
+    required this.id,
+    required this.name,
+    required this.era,
+    required this.typeLabel,
+    required this.description,
+    required this.frameRatio,
+    required this.availableLenses,
+    this.baseVignette = 0.15,
+    this.lightLeakIntensity = 0.0,
+    this.hasPolaroidFrame = false,
+    this.defaultDateStamp = false,
+    this.colorMatrix = CameraLens.identityColorMatrix,
+  });
+
+  final String id;
+  final String name;
+  final String era;
+  final String typeLabel;
+  final String description;
+
+  /// Standard long-edge-to-short-edge ratio (e.g., 3/2, 4/3, 1/1).
+  final double frameRatio;
+  final List<CameraLens> availableLenses;
+  final double baseVignette;
+  final double lightLeakIntensity;
+  final bool hasPolaroidFrame;
+  final bool defaultDateStamp;
+  final List<double> colorMatrix;
+
+  /// Portrait viewfinder aspect ratio (width / height).
+  double get portraitAspectRatio => 1.0 / frameRatio;
+
+  CameraLens get defaultLens => availableLenses.first;
+
+  bool get hasFixedLens => availableLenses.length == 1;
+
+  @override
+  List<Object?> get props => [
+        id,
+        name,
+        era,
+        typeLabel,
+        description,
+        frameRatio,
+        availableLenses,
+        baseVignette,
+        lightLeakIntensity,
+        hasPolaroidFrame,
+        defaultDateStamp,
+        colorMatrix,
+      ];
+}

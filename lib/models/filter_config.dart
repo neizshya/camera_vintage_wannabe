@@ -1,0 +1,138 @@
+import 'package:equatable/equatable.dart';
+
+import 'camera_lens.dart';
+import 'film_stock.dart';
+import 'vintage_camera.dart';
+
+/// Combined visual & optical configuration generated from camera + lens + film.
+class FilterConfig extends Equatable {
+  const FilterConfig({
+    required this.colorMatrix,
+    required this.vignetteIntensity,
+    required this.grainIntensity,
+    required this.lightLeakIntensity,
+    required this.softness,
+    required this.chromaticAberration,
+    required this.shadowLift,
+    required this.shadowTintValue,
+    required this.highlightTintValue,
+    required this.highlightTintStrength,
+    required this.contrastStrength,
+    required this.halationStrength,
+    required this.halationColorValue,
+    required this.portraitAspectRatio,
+    required this.zoomLevel,
+    required this.hasPolaroidFrame,
+    required this.showDateStamp,
+  });
+
+  factory FilterConfig.fromGear({
+    required VintageCamera camera,
+    required CameraLens lens,
+    required FilmStock film,
+    required bool showDateStamp,
+  }) {
+    final lensAndCamera = multiplyColorMatrices(
+      camera.colorMatrix,
+      lens.colorMatrix,
+    );
+    final combinedMatrix = multiplyColorMatrices(
+      film.colorMatrix,
+      lensAndCamera,
+    );
+
+    final polaroidFadeBoost = camera.hasPolaroidFrame ? 0.08 : 0.0;
+
+    return FilterConfig(
+      colorMatrix: combinedMatrix,
+      vignetteIntensity: (camera.baseVignette + lens.vignetteBoost)
+          .clamp(0.0, 0.9)
+          .toDouble(),
+      grainIntensity: film.grainIntensity.clamp(0.0, 1.0).toDouble(),
+      lightLeakIntensity: camera.lightLeakIntensity.clamp(0.0, 1.0).toDouble(),
+      softness: lens.softness.clamp(0.0, 1.0).toDouble(),
+      chromaticAberration:
+          (lens.chromaticAberration + (camera.hasFixedLens ? 0.14 : 0.0))
+              .clamp(0.0, 1.0)
+              .toDouble(),
+      shadowLift:
+          (film.shadowLift + polaroidFadeBoost).clamp(0.0, 0.32).toDouble(),
+      shadowTintValue: film.shadowTintValue,
+      highlightTintValue: film.highlightTintValue,
+      highlightTintStrength: film.highlightTintStrength.clamp(0.0, 0.6).toDouble(),
+      contrastStrength: film.contrastStrength.clamp(0.0, 0.7).toDouble(),
+      halationStrength: (film.halationStrength + lens.halationBoost)
+          .clamp(0.0, 1.0)
+          .toDouble(),
+      halationColorValue: film.halationColorValue,
+      portraitAspectRatio: camera.portraitAspectRatio,
+      zoomLevel: lens.zoomLevel.clamp(1.0, 4.0).toDouble(),
+      hasPolaroidFrame: camera.hasPolaroidFrame,
+      showDateStamp: showDateStamp,
+    );
+  }
+
+  final List<double> colorMatrix;
+  final double vignetteIntensity;
+  final double grainIntensity;
+  final double lightLeakIntensity;
+  final double softness;
+  final double chromaticAberration;
+  final double shadowLift;
+  final int shadowTintValue;
+  final int highlightTintValue;
+  final double highlightTintStrength;
+  final double contrastStrength;
+  final double halationStrength;
+  final int halationColorValue;
+  final double portraitAspectRatio;
+  final double zoomLevel;
+  final bool hasPolaroidFrame;
+  final bool showDateStamp;
+
+  /// Composes two 4x5 Flutter color matrices (applies [b] first, then [a]).
+  static List<double> multiplyColorMatrices(List<double> a, List<double> b) {
+    assert(a.length == 20 && b.length == 20, 'Color matrices must have 20 values');
+    final result = List<double>.filled(20, 0.0);
+
+    for (var row = 0; row < 4; row++) {
+      final rowOffset = row * 5;
+      for (var col = 0; col < 4; col++) {
+        var sum = 0.0;
+        for (var k = 0; k < 4; k++) {
+          sum += a[rowOffset + k] * b[k * 5 + col];
+        }
+        result[rowOffset + col] = sum;
+      }
+
+      var bias = a[rowOffset + 4];
+      for (var k = 0; k < 4; k++) {
+        bias += a[rowOffset + k] * b[k * 5 + 4];
+      }
+      result[rowOffset + 4] = bias;
+    }
+
+    return result;
+  }
+
+  @override
+  List<Object?> get props => [
+        colorMatrix,
+        vignetteIntensity,
+        grainIntensity,
+        lightLeakIntensity,
+        softness,
+        chromaticAberration,
+        shadowLift,
+        shadowTintValue,
+        highlightTintValue,
+        highlightTintStrength,
+        contrastStrength,
+        halationStrength,
+        halationColorValue,
+        portraitAspectRatio,
+        zoomLevel,
+        hasPolaroidFrame,
+        showDateStamp,
+      ];
+}

@@ -1,0 +1,107 @@
+import 'package:camera/camera.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:vintage_camera/main.dart';
+import 'package:vintage_camera/services/camera_service.dart';
+import 'package:vintage_camera/services/gallery_service.dart';
+import 'package:vintage_camera/services/image_processor.dart';
+
+class _MockCameraService extends Mock implements CameraService {}
+
+class _MockImageProcessor extends Mock implements ImageProcessor {}
+
+class _MockGalleryService extends Mock implements GalleryService {}
+
+void main() {
+  late _MockCameraService cameraService;
+  late _MockImageProcessor imageProcessor;
+  late _MockGalleryService galleryService;
+
+  setUpAll(() {
+    registerFallbackValue(FlashMode.off);
+  });
+
+  setUp(() {
+    cameraService = _MockCameraService();
+    imageProcessor = _MockImageProcessor();
+    galleryService = _MockGalleryService();
+
+    when(() => cameraService.controller).thenReturn(null);
+    when(() => cameraService.isInitialized).thenReturn(false);
+    when(() => cameraService.dispose()).thenAnswer((_) async {});
+    when(
+      () => galleryService.loadRecentPhotos(count: any(named: 'count')),
+    ).thenAnswer((_) async => const []);
+    when(
+      () => cameraService.initialize(
+        initialZoom: any(named: 'initialZoom'),
+        initialFlashMode: any(named: 'initialFlashMode'),
+      ),
+    ).thenThrow(const CameraUnavailableException('Preview Mode'));
+  });
+
+  testWidgets('switching camera dynamically updates available lenses and film selection', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      VintageCameraApp(
+        cameraService: cameraService,
+        imageProcessor: imageProcessor,
+        galleryService: galleryService,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Default gear is Canon EOS 300 + 50mm + Kodak Gold 200.
+    expect(
+      find.text('Canon EOS 300 • 50mm • Kodak Gold 200'),
+      findsOneWidget,
+    );
+
+    // Switch camera to Contax G2.
+    await tester.tap(find.byKey(const ValueKey('camera_card_contax_g2')));
+    await tester.pumpAndSettle();
+
+    // Lens automatically resets to Contax G2's default lens (45mm Planar).
+    expect(
+      find.text('Contax G2 • 45mm • Kodak Gold 200'),
+      findsOneWidget,
+    );
+
+    // Open Lens tab and verify Contax G2 lenses appear (and not Canon EF lenses).
+    await tester.tap(find.byKey(const ValueKey('gear_tab_lens')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('45mm Planar'), findsOneWidget);
+    expect(find.text('28mm Biogon'), findsOneWidget);
+    expect(find.text('EF 50mm f/1.4'), findsNothing);
+
+    // Switch back to Camera tab and scroll to fixed-lens Olympus µ-II.
+    await tester.tap(find.byKey(const ValueKey('gear_tab_camera')));
+    await tester.pumpAndSettle();
+    final olympusCard = find.byKey(const ValueKey('camera_card_olympus_mju_2'));
+    await tester.scrollUntilVisible(
+      olympusCard,
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(olympusCard);
+    await tester.pumpAndSettle();
+    await tester.tap(olympusCard);
+    await tester.pumpAndSettle();
+
+    expect(find.text('FIXED'), findsWidgets);
+
+    // Switch to Film tab and pick Superia X-TRA 400.
+    await tester.tap(find.byKey(const ValueKey('gear_tab_film')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('film_card_fuji_superia_400')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Olympus µ-II • 35mm • Superia X-TRA 400'),
+      findsOneWidget,
+    );
+  });
+}
