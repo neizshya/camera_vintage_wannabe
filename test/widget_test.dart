@@ -6,6 +6,7 @@ import 'package:vintage_camera/main.dart';
 import 'package:vintage_camera/services/camera_service.dart';
 import 'package:vintage_camera/services/gallery_service.dart';
 import 'package:vintage_camera/services/image_processor.dart';
+import 'package:vintage_camera/services/metadata_service.dart';
 
 class _MockCameraService extends Mock implements CameraService {}
 
@@ -13,10 +14,13 @@ class _MockImageProcessor extends Mock implements ImageProcessor {}
 
 class _MockGalleryService extends Mock implements GalleryService {}
 
+class _MockMetadataService extends Mock implements MetadataService {}
+
 void main() {
   late _MockCameraService cameraService;
   late _MockImageProcessor imageProcessor;
   late _MockGalleryService galleryService;
+  late _MockMetadataService metadataService;
 
   setUpAll(() {
     registerFallbackValue(FlashMode.off);
@@ -26,10 +30,12 @@ void main() {
     cameraService = _MockCameraService();
     imageProcessor = _MockImageProcessor();
     galleryService = _MockGalleryService();
+    metadataService = _MockMetadataService();
 
     when(() => cameraService.controller).thenReturn(null);
     when(() => cameraService.isInitialized).thenReturn(false);
     when(() => cameraService.dispose()).thenAnswer((_) async {});
+    when(() => metadataService.initializeLocation()).thenAnswer((_) async {});
     when(
       () => galleryService.loadRecentPhotos(count: any(named: 'count')),
     ).thenAnswer((_) async => const []);
@@ -49,6 +55,7 @@ void main() {
         cameraService: cameraService,
         imageProcessor: imageProcessor,
         galleryService: galleryService,
+        metadataService: metadataService,
       ),
     );
     await tester.pumpAndSettle();
