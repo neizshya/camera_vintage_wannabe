@@ -1,8 +1,10 @@
 import 'package:equatable/equatable.dart';
 
+import 'selective_hsl_config.dart';
+
 /// Represents a popular 1990s–2000s analog film stock preset with
-/// authentic film chemistry (color matrix, shadow lift, split-toning,
-/// contrast S-curve, halation, and organic grain).
+/// authentic film chemistry (color matrix, tone curve black/white points,
+/// split-toning, selective HSL, halation, and organic grain).
 class FilmStock extends Equatable {
   const FilmStock({
     required this.id,
@@ -13,13 +15,15 @@ class FilmStock extends Equatable {
     required this.accentColorValue,
     required this.grainIntensity,
     required this.colorMatrix,
-    this.shadowLift = 0.10,
+    this.shadowLift = 0.08,
+    this.highlightCeiling = 0.96,
     this.shadowTintValue = 0xFF1A1714,
     this.highlightTintValue = 0xFFFFF1D6,
     this.highlightTintStrength = 0.16,
     this.contrastStrength = 0.22,
     this.halationStrength = 0.14,
     this.halationColorValue = 0xFFFF682C,
+    this.selectiveHsl,
   });
 
   final String id;
@@ -33,6 +37,9 @@ class FilmStock extends Equatable {
 
   /// Lifts pure digital blacks into matte analog film shadows (0.0–0.30).
   final double shadowLift;
+
+  /// Compresses digital highlight clipping (e.g. 0.94–0.96 for film print ceiling).
+  final double highlightCeiling;
 
   /// Split-tone shadow cast (ARGB) applied to darker luminance values.
   final int shadowTintValue;
@@ -50,6 +57,9 @@ class FilmStock extends Equatable {
   /// Warm glow color for halation (red-orange for CineStill/color film, white for B&W).
   final int halationColorValue;
 
+  /// Optional per-hue selective HSL grading (e.g., Leica M6 film profiles).
+  final SelectiveHslConfig? selectiveHsl;
+
   @override
   List<Object?> get props => [
         id,
@@ -61,11 +71,13 @@ class FilmStock extends Equatable {
         grainIntensity,
         colorMatrix,
         shadowLift,
+        highlightCeiling,
         shadowTintValue,
         highlightTintValue,
         highlightTintStrength,
         contrastStrength,
         halationStrength,
         halationColorValue,
+        selectiveHsl,
       ];
 }

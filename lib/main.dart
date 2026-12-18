@@ -8,6 +8,7 @@ import 'services/camera_service.dart';
 import 'services/gallery_service.dart';
 import 'services/image_processor.dart';
 import 'services/metadata_service.dart';
+import 'services/video_processor.dart';
 import 'ui/screens/camera_screen.dart';
 
 Future<void> main() async {
@@ -25,12 +26,14 @@ class VintageCameraApp extends StatelessWidget {
     this.imageProcessor,
     this.galleryService,
     this.metadataService,
+    this.videoProcessor,
   });
 
   final CameraService? cameraService;
   final ImageProcessor? imageProcessor;
   final GalleryService? galleryService;
   final MetadataService? metadataService;
+  final VideoProcessor? videoProcessor;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +53,7 @@ class VintageCameraApp extends StatelessWidget {
           imageProcessor: imageProcessor ?? const ImageProcessor(),
           galleryService: galleryService ?? const GalleryService(),
           metadataService: metadataService ?? const MetadataService(),
+          videoProcessor: videoProcessor ?? const VideoProcessor(),
         )..add(const CameraInitialized()),
         child: const CameraScreen(),
       ),

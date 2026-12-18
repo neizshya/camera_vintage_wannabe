@@ -5,14 +5,20 @@ import 'package:vintage_camera/models/filter_config.dart';
 
 void main() {
   group('VintagePresets & FilterConfig', () {
-    test('every 90s-00s camera has at least one lens and valid color matrices', () {
+    test('every 90s-00s camera and camcorder has valid lenses and matrices', () {
       expect(VintagePresets.cameras.length, 10);
+      expect(VintagePresets.camcorders.length, 5);
       expect(VintagePresets.films.length, 12);
+      expect(VintagePresets.videoFilms.length, 15);
 
-      for (final camera in VintagePresets.cameras) {
+      for (final camera in [
+        ...VintagePresets.cameras,
+        ...VintagePresets.camcorders,
+      ]) {
         expect(camera.availableLenses, isNotEmpty);
         expect(camera.colorMatrix.length, 20);
         expect(camera.portraitAspectRatio, greaterThan(0));
+        expect(camera.scanlineIntensity, inInclusiveRange(0.0, 1.0));
 
         for (final lens in camera.availableLenses) {
           expect(lens.colorMatrix.length, 20);
@@ -20,7 +26,7 @@ void main() {
         }
       }
 
-      for (final film in VintagePresets.films) {
+      for (final film in VintagePresets.videoFilms) {
         expect(film.colorMatrix.length, 20);
         expect(film.grainIntensity, inInclusiveRange(0.0, 1.0));
       }

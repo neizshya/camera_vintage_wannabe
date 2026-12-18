@@ -15,6 +15,8 @@ class VintageCamera extends Equatable {
     required this.availableLenses,
     this.baseVignette = 0.15,
     this.lightLeakIntensity = 0.0,
+    this.scanlineIntensity = 0.0,
+    this.isCamcorder = false,
     this.hasPolaroidFrame = false,
     this.defaultDateStamp = false,
     this.colorMatrix = CameraLens.identityColorMatrix,
@@ -32,6 +34,8 @@ class VintageCamera extends Equatable {
   final List<CameraLens> availableLenses;
   final double baseVignette;
   final double lightLeakIntensity;
+  final double scanlineIntensity;
+  final bool isCamcorder;
   final bool hasPolaroidFrame;
   final bool defaultDateStamp;
   final List<double> colorMatrix;
@@ -55,6 +59,8 @@ class VintageCamera extends Equatable {
         availableLenses,
         baseVignette,
         lightLeakIntensity,
+        scanlineIntensity,
+        isCamcorder,
         hasPolaroidFrame,
         defaultDateStamp,
         colorMatrix,

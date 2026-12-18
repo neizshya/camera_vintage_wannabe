@@ -4,11 +4,17 @@ import 'package:camera/camera.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../data/vintage_presets.dart';
+import '../models/camera_lens.dart';
 import '../models/captured_photo.dart';
+import '../models/film_stock.dart';
+import '../models/video_settings.dart';
+import '../models/vintage_camera.dart';
 import '../services/camera_service.dart';
 import '../services/gallery_service.dart';
 import '../services/image_processor.dart';
 import '../services/metadata_service.dart';
+import '../services/video_processor.dart';
 import 'camera_event.dart';
 import 'camera_state.dart';
 
@@ -18,11 +24,17 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     required this._imageProcessor,
     required this._galleryService,
     MetadataService? metadataService,
+    VideoProcessor? videoProcessor,
     DateTime Function()? clock,
   })  : _metadataService = metadataService ?? const MetadataService(),
+        _videoProcessor = videoProcessor ?? const VideoProcessor(),
         _clock = clock ?? DateTime.now,
         super(CameraState.initial()) {
     on<CameraInitialized>(_onInitialized);
+    on<CameraResumed>(_onResumed);
+    on<CaptureModeChanged>(_onCaptureModeChanged);
+    on<VideoResolutionSelected>(_onVideoResolutionSelected);
+    on<VideoFpsSelected>(_onVideoFpsSelected);
     on<VintageCameraSelected>(_onVintageCameraSelected);
     on<LensSelected>(_onLensSelected);
     on<FilmSelected>(_onFilmSelected);
@@ -30,6 +42,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<FlashToggled>(_onFlashToggled);
     on<CameraSwitched>(_onCameraSwitched);
     on<PhotoCaptured>(_onPhotoCaptured);
+    on<VideoRecordingToggled>(_onVideoRecordingToggled);
     on<GalleryOpened>(_onGalleryOpened);
     on<GalleryRefreshed>(_onGalleryRefreshed);
   }
@@ -38,48 +51,195 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   final ImageProcessor _imageProcessor;
   final GalleryService _galleryService;
   final MetadataService _metadataService;
+  final VideoProcessor _videoProcessor;
   final DateTime Function() _clock;
+
+  // Remember user's last gear choices per mode when toggling Photo <-> Video.
+  VintageCamera _lastPhotoCamera = VintagePresets.canonEos300;
+  CameraLens _lastPhotoLens = VintagePresets.canonEos300.defaultLens;
+  FilmStock _lastPhotoFilm = VintagePresets.kodakGold200;
+
+  VintageCamera _lastVideoCamcorder = VintagePresets.sonyHandycamHi8;
+  CameraLens _lastVideoLens = VintagePresets.sonyHandycamHi8.defaultLens;
+  FilmStock _lastVideoFilm = VintagePresets.hi8Tape;
 
   CameraController? get cameraController => _cameraService.controller;
 
   Future<void> focusAt(Offset normalizedPoint) =>
       _cameraService.setFocusAndExposurePoint(normalizedPoint);
 
-  Future<void> _onInitialized(
-    CameraInitialized event,
-    Emitter<CameraState> emit,
-  ) async {
-    emit(state.copyWith(status: CameraStatus.loading, clearError: true));
-    await _metadataService.initializeLocation();
-    final recentPhotos = await _safeLoadGallery();
+  ResolutionPreset _resolutionForState(CameraState target) {
+    if (!target.isVideoMode) return ResolutionPreset.max;
+    return switch (target.videoResolution) {
+      VideoResolution.hd1080 => ResolutionPreset.veryHigh,
+      VideoResolution.uhd4k => ResolutionPreset.ultraHigh,
+    };
+  }
+
+  Future<void> _initializeHardwareForState(
+    CameraState target,
+    Emitter<CameraState> emit, {
+    List<AssetEntity>? galleryAssets,
+  }) async {
     try {
       await _cameraService.initialize(
-        initialZoom: state.selectedLens.zoomLevel,
-        initialFlashMode: state.flashMode,
+        initialZoom: target.selectedLens.zoomLevel,
+        initialFlashMode: target.flashMode,
+        enableAudio: target.isVideoMode,
+        resolutionPreset: _resolutionForState(target),
+        fps: target.isVideoMode ? target.videoFps.value : null,
       );
       emit(
-        state.copyWith(
+        target.copyWith(
           status: CameraStatus.ready,
-          galleryAssets: recentPhotos,
+          galleryAssets: galleryAssets,
           clearError: true,
         ),
       );
     } on CameraUnavailableException catch (e) {
       emit(
-        state.copyWith(
+        target.copyWith(
           status: CameraStatus.unavailable,
-          galleryAssets: recentPhotos,
+          galleryAssets: galleryAssets,
           errorMessage: e.message,
         ),
       );
     } catch (e) {
       emit(
-        state.copyWith(
+        target.copyWith(
           status: CameraStatus.error,
-          galleryAssets: recentPhotos,
+          galleryAssets: galleryAssets,
           errorMessage: 'Gagal membuka kamera: $e',
         ),
       );
+    }
+  }
+
+  Future<void> _onInitialized(
+    CameraInitialized event,
+    Emitter<CameraState> emit,
+  ) async {
+    emit(state.copyWith(status: CameraStatus.loading, clearError: true));
+    // Open the hardware camera immediately so gallery/location permission sheets
+    // never block or interrupt AVCaptureSession startup on iOS.
+    await _initializeHardwareForState(state, emit);
+    await _metadataService.initializeLocation();
+    final recentPhotos = await _safeLoadGallery();
+    if (recentPhotos.isNotEmpty) {
+      emit(state.copyWith(galleryAssets: recentPhotos));
+    }
+  }
+
+  Future<void> _onResumed(
+    CameraResumed event,
+    Emitter<CameraState> emit,
+  ) async {
+    if (state.isRecording || state.isBusy) return;
+    if (_cameraService.isInitialized) {
+      await _cameraService.resumePreview();
+    } else {
+      emit(state.copyWith(status: CameraStatus.loading, clearError: true));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await _initializeHardwareForState(state, emit);
+    }
+    final recentPhotos = await _safeLoadGallery();
+    if (recentPhotos.isNotEmpty) {
+      emit(state.copyWith(galleryAssets: recentPhotos));
+    }
+  }
+
+  Future<void> _onCaptureModeChanged(
+    CaptureModeChanged event,
+    Emitter<CameraState> emit,
+  ) async {
+    if (event.mode == state.captureMode || state.isRecording || state.isBusy) {
+      return;
+    }
+
+    // Save current mode's gear before switching.
+    if (state.isVideoMode) {
+      _lastVideoCamcorder = state.selectedCamera;
+      _lastVideoLens = state.selectedLens;
+      _lastVideoFilm = state.selectedFilm;
+    } else {
+      _lastPhotoCamera = state.selectedCamera;
+      _lastPhotoLens = state.selectedLens;
+      _lastPhotoFilm = state.selectedFilm;
+    }
+
+    final switchingToVideo = event.mode == CaptureMode.video;
+    final nextCamera = switchingToVideo ? _lastVideoCamcorder : _lastPhotoCamera;
+    final nextLens = switchingToVideo ? _lastVideoLens : _lastPhotoLens;
+    final nextFilm = switchingToVideo ? _lastVideoFilm : _lastPhotoFilm;
+
+    final nextState = state.copyWith(
+      status: _cameraService.isInitialized ? CameraStatus.loading : state.status,
+      captureMode: event.mode,
+      selectedCamera: nextCamera,
+      selectedLens: nextLens,
+      selectedFilm: nextFilm,
+      isDateStampEnabled: nextCamera.defaultDateStamp,
+      clearRecordingStart: true,
+      clearError: true,
+    );
+    emit(nextState);
+
+    if (_cameraService.isInitialized) {
+      // Allow Flutter one frame to unmount the old CameraPreview before disposing it.
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await _initializeHardwareForState(nextState, emit);
+    }
+  }
+
+  Future<void> _onVideoResolutionSelected(
+    VideoResolutionSelected event,
+    Emitter<CameraState> emit,
+  ) async {
+    if (event.resolution == state.videoResolution ||
+        state.isRecording ||
+        state.isBusy) {
+      return;
+    }
+
+    final nextState = state.copyWith(
+      status: (state.isVideoMode && _cameraService.isInitialized)
+          ? CameraStatus.loading
+          : (state.status == CameraStatus.saved
+              ? CameraStatus.ready
+              : state.status),
+      videoResolution: event.resolution,
+      clearError: true,
+    );
+    emit(nextState);
+
+    if (state.isVideoMode && _cameraService.isInitialized) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await _initializeHardwareForState(nextState, emit);
+    }
+  }
+
+  Future<void> _onVideoFpsSelected(
+    VideoFpsSelected event,
+    Emitter<CameraState> emit,
+  ) async {
+    if (event.fps == state.videoFps || state.isRecording || state.isBusy) {
+      return;
+    }
+
+    final nextState = state.copyWith(
+      status: (state.isVideoMode && _cameraService.isInitialized)
+          ? CameraStatus.loading
+          : (state.status == CameraStatus.saved
+              ? CameraStatus.ready
+              : state.status),
+      videoFps: event.fps,
+      clearError: true,
+    );
+    emit(nextState);
+
+    if (state.isVideoMode && _cameraService.isInitialized) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await _initializeHardwareForState(nextState, emit);
     }
   }
 
@@ -87,16 +247,30 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     VintageCameraSelected event,
     Emitter<CameraState> emit,
   ) async {
+    if (state.isRecording) return;
+
     final nextCamera = event.camera;
     final nextLens = nextCamera.defaultLens;
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    FilmStock nextFilm = state.selectedFilm;
+    if (!state.isVideoMode) {
+      if (nextCamera.id == VintagePresets.leicaM6.id &&
+          !VintagePresets.leicaM6Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.m6Classic;
+      } else if (nextCamera.id != VintagePresets.leicaM6.id &&
+          VintagePresets.leicaM6Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.kodakGold200;
+      }
+    }
 
     emit(
       state.copyWith(
         status: nextStatus,
         selectedCamera: nextCamera,
         selectedLens: nextLens,
+        selectedFilm: nextFilm,
         isDateStampEnabled: nextCamera.defaultDateStamp,
         clearError: true,
       ),
@@ -111,7 +285,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     LensSelected event,
     Emitter<CameraState> emit,
   ) async {
-    // Only allow lenses that belong to the currently selected camera.
     if (!state.selectedCamera.availableLenses.contains(event.lens)) {
       return;
     }
@@ -136,6 +309,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     FilmSelected event,
     Emitter<CameraState> emit,
   ) {
+    if (state.isRecording) return;
+
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
     emit(
@@ -151,6 +326,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     DateStampToggled event,
     Emitter<CameraState> emit,
   ) {
+    if (state.isRecording) return;
+
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
     emit(
@@ -166,11 +343,13 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     FlashToggled event,
     Emitter<CameraState> emit,
   ) async {
-    final nextFlash = switch (state.flashMode) {
-      FlashMode.off => FlashMode.auto,
-      FlashMode.auto => FlashMode.always,
-      _ => FlashMode.off,
-    };
+    final nextFlash = state.isVideoMode
+        ? (state.flashMode == FlashMode.torch ? FlashMode.off : FlashMode.torch)
+        : switch (state.flashMode) {
+            FlashMode.off => FlashMode.auto,
+            FlashMode.auto => FlashMode.always,
+            _ => FlashMode.off,
+          };
 
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
@@ -195,10 +374,14 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (!state.canCapture || !_cameraService.isInitialized) return;
 
     emit(state.copyWith(status: CameraStatus.loading, clearError: true));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     try {
       await _cameraService.switchCamera(
         currentZoom: state.selectedLens.zoomLevel,
         currentFlashMode: state.flashMode,
+        enableAudio: state.isVideoMode,
+        resolutionPreset: _resolutionForState(state),
+        fps: state.isVideoMode ? state.videoFps.value : null,
       );
       emit(state.copyWith(status: CameraStatus.ready, clearError: true));
     } catch (e) {
@@ -244,6 +427,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         filmName: state.selectedFilm.name,
         capturedAt: capturedAt,
         savedToGallery: true,
+        isVideo: false,
       );
 
       emit(
@@ -260,6 +444,89 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         state.copyWith(
           status: CameraStatus.error,
           errorMessage: 'Gagal memproses atau menyimpan foto: $e',
+        ),
+      );
+    }
+  }
+
+  Future<void> _onVideoRecordingToggled(
+    VideoRecordingToggled event,
+    Emitter<CameraState> emit,
+  ) async {
+    if (!_cameraService.isInitialized) return;
+
+    if (!state.isRecording) {
+      if (!state.canCapture) return;
+      try {
+        await _cameraService.startVideoRecording();
+        emit(
+          state.copyWith(
+            status: CameraStatus.recording,
+            recordingStartedAt: _clock(),
+            clearError: true,
+          ),
+        );
+      } catch (e) {
+        emit(
+          state.copyWith(
+            status: CameraStatus.error,
+            errorMessage: 'Gagal mulai merekam video: $e',
+          ),
+        );
+      }
+      return;
+    }
+
+    // Stop recording, apply native GPU CoreImage vintage video filter, and auto-save!
+    emit(
+      state.copyWith(
+        status: CameraStatus.processingVideo,
+        clearRecordingStart: true,
+        clearError: true,
+      ),
+    );
+    try {
+      final recordedAt = _clock();
+      final rawVideoPath = await _cameraService.stopVideoRecording();
+      final renderedPath = await _videoProcessor.processVideo(
+        sourcePath: rawVideoPath,
+        filter: state.activeFilter,
+        camera: state.selectedCamera,
+        lens: state.selectedLens,
+        film: state.selectedFilm,
+        resolution: state.videoResolution,
+        fps: state.videoFps,
+        recordedAt: recordedAt,
+      );
+      await _galleryService.saveVideo(renderedPath);
+      final updatedGallery = await _safeLoadGallery();
+
+      final clip = CapturedPhoto(
+        filePath: renderedPath,
+        cameraName: state.selectedCamera.name,
+        lensName: state.selectedLens.name,
+        filmName: state.selectedFilm.name,
+        capturedAt: recordedAt,
+        savedToGallery: true,
+        isVideo: true,
+      );
+
+      emit(
+        state.copyWith(
+          status: CameraStatus.saved,
+          lastCapturedPhoto: clip,
+          galleryAssets: updatedGallery,
+          shotCount: state.shotCount + 1,
+          clearRecordingStart: true,
+          clearError: true,
+        ),
+      );
+    } catch (e) {
+      emit(
+        state.copyWith(
+          status: CameraStatus.error,
+          clearRecordingStart: true,
+          errorMessage: 'Gagal memproses atau menyimpan video: $e',
         ),
       );
     }

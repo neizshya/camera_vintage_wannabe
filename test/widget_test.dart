@@ -24,6 +24,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(FlashMode.off);
+    registerFallbackValue(ResolutionPreset.max);
   });
 
   setUp(() {
@@ -41,8 +42,12 @@ void main() {
     ).thenAnswer((_) async => const []);
     when(
       () => cameraService.initialize(
+        direction: any(named: 'direction'),
         initialZoom: any(named: 'initialZoom'),
         initialFlashMode: any(named: 'initialFlashMode'),
+        enableAudio: any(named: 'enableAudio'),
+        resolutionPreset: any(named: 'resolutionPreset'),
+        fps: any(named: 'fps'),
       ),
     ).thenThrow(const CameraUnavailableException('Preview Mode'));
   });
@@ -110,5 +115,23 @@ void main() {
       find.text('Olympus µ-II • 35mm • Superia X-TRA 400'),
       findsOneWidget,
     );
+
+    // Switch to VIDEO mode and verify camcorders, 1080p/4K, and 24/30/60 FPS controls appear.
+    await tester.tap(find.byKey(const ValueKey('mode_video_button')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Handycam Hi8 • 36mm • Hi8 Tape 90s'),
+      findsOneWidget,
+    );
+    expect(find.text('1080p 30FPS'), findsOneWidget);
+
+    // Toggle resolution to 4K and FPS to 60.
+    await tester.tap(find.byKey(const ValueKey('video_resolution_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('video_fps_60')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('4K 60FPS'), findsOneWidget);
   });
 }

@@ -1,12 +1,12 @@
 import 'package:gal/gal.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-/// Handles saving rendered vintage photos to iOS Photos, loading recent
-/// gallery items for swipeable preview, and opening the native Photos app.
+/// Handles saving rendered vintage photos & videos to iOS Photos, loading recent
+/// gallery items (photos + videos) for swipeable preview, and opening Photos.
 class GalleryService {
   const GalleryService();
 
-  Future<void> saveImage(String filePath) async {
+  Future<void> _ensureWritePermission() async {
     final hasPermission = await Gal.hasPermission(toAlbum: false);
     if (!hasPermission) {
       final granted = await Gal.requestPermission(toAlbum: false);
@@ -16,10 +16,19 @@ class GalleryService {
         );
       }
     }
+  }
+
+  Future<void> saveImage(String filePath) async {
+    await _ensureWritePermission();
     await Gal.putImage(filePath);
   }
 
-  /// Loads recent photos from iOS Photos (newest first) for swipeable preview.
+  Future<void> saveVideo(String filePath) async {
+    await _ensureWritePermission();
+    await Gal.putVideo(filePath);
+  }
+
+  /// Loads recent photos and videos from iOS Photos (newest first).
   Future<List<AssetEntity>> loadRecentPhotos({int count = 60}) async {
     final permission = await PhotoManager.requestPermissionExtend();
     if (!permission.hasAccess) {
@@ -27,7 +36,7 @@ class GalleryService {
     }
 
     final albums = await PhotoManager.getAssetPathList(
-      type: RequestType.image,
+      type: RequestType.common,
       onlyAll: true,
     );
     if (albums.isEmpty) {

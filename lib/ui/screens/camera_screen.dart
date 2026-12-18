@@ -9,12 +9,38 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../bloc/camera_bloc.dart';
 import '../../bloc/camera_event.dart';
 import '../../bloc/camera_state.dart';
+import '../../models/video_settings.dart';
 import '../widgets/gear_selector_bar.dart';
 import '../widgets/viewfinder_overlay.dart';
 import 'preview_screen.dart';
 
-class CameraScreen extends StatelessWidget {
+class CameraScreen extends StatefulWidget {
   const CameraScreen({super.key});
+
+  @override
+  State<CameraScreen> createState() => _CameraScreenState();
+}
+
+class _CameraScreenState extends State<CameraScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<CameraBloc>().add(const CameraResumed());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +61,7 @@ class CameraScreen extends StatelessWidget {
             if (state.status == CameraStatus.saved &&
                 state.lastCapturedPhoto != null) {
               HapticFeedback.mediumImpact();
+              final isVideo = state.lastCapturedPhoto!.isVideo;
               messenger.showSnackBar(
                 SnackBar(
                   behavior: SnackBarBehavior.floating,
@@ -45,7 +72,9 @@ class CameraScreen extends StatelessWidget {
                   ),
                   duration: const Duration(seconds: 3),
                   content: Text(
-                    'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${state.selectedFilm.name} tersimpan',
+                    isVideo
+                        ? 'VIDEO ${state.videoResolution.label} ${state.videoFps.label}FPS tersimpan ke Photos'
+                        : 'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${state.selectedFilm.name} tersimpan',
                     style: const TextStyle(
                       fontFamily: 'Courier',
                       color: Color(0xFFF3EFE6),
@@ -83,12 +112,10 @@ class CameraScreen extends StatelessWidget {
                 Expanded(
                   child: Container(
                     width: double.infinity,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF11100F),
-                    ),
+                    color: const Color(0xFF11100F),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
-                      vertical: 8,
+                      vertical: 6,
                     ),
                     child: ViewfinderOverlay(
                       controller: bloc.cameraController,
@@ -96,6 +123,11 @@ class CameraScreen extends StatelessWidget {
                       filter: state.activeFilter,
                       statusMessage: state.errorMessage,
                       onFocusTap: bloc.focusAt,
+                      onRetryInit: () => bloc.add(const CameraInitialized()),
+                      recordingStartedAt: state.recordingStartedAt,
+                      videoFormatLabel: state.isVideoMode
+                          ? '${state.videoResolution.label} ${state.videoFps.label}P'
+                          : null,
                     ),
                   ),
                 ),
@@ -114,7 +146,7 @@ class CameraScreen extends StatelessWidget {
     final expCount = (state.shotCount + 1).toString().padLeft(2, '0');
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(14, 9, 12, 9),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -127,10 +159,9 @@ class CameraScreen extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Backlit retro monochrome camera LCD readout
           Expanded(
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0xFF181F19),
                 borderRadius: BorderRadius.circular(6),
@@ -159,12 +190,16 @@ class CameraScreen extends StatelessWidget {
                   Row(
                     children: [
                       Text(
-                        'EXP $expCount',
-                        style: const TextStyle(
-                          color: Color(0xFF84B86A),
+                        state.isVideoMode
+                            ? '${state.videoResolution.label} ${state.videoFps.label}FPS'
+                            : 'EXP $expCount',
+                        style: TextStyle(
+                          color: state.isVideoMode
+                              ? const Color(0xFFE09F3E)
+                              : const Color(0xFF84B86A),
                           fontFamily: 'Courier',
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -177,16 +212,18 @@ class CameraScreen extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'HD',
-                        style: TextStyle(
-                          color: const Color(0xFFE09F3E).withValues(alpha: 0.9),
-                          fontFamily: 'Courier',
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
+                      if (!state.isVideoMode) ...[
+                        const SizedBox(width: 8),
+                        const Text(
+                          'HD',
+                          style: TextStyle(
+                            color: Color(0xFFE09F3E),
+                            fontFamily: 'Courier',
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
+                      ],
                       if (state.isDateStampEnabled) ...[
                         const SizedBox(width: 8),
                         const Text(
@@ -209,10 +246,12 @@ class CameraScreen extends StatelessWidget {
           _MetallicSwitchButton(
             tooltip: 'Quartz Date Stamp',
             isActive: state.isDateStampEnabled,
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              bloc.add(const DateStampToggled());
-            },
+            onPressed: state.isRecording
+                ? null
+                : () {
+                    HapticFeedback.selectionClick();
+                    bloc.add(const DateStampToggled());
+                  },
             child: Text(
               "'99",
               style: TextStyle(
@@ -227,18 +266,22 @@ class CameraScreen extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           _MetallicSwitchButton(
-            tooltip: 'Flash Mode',
+            tooltip: state.isVideoMode ? 'Video Torch' : 'Flash Mode',
             isActive: state.flashMode != FlashMode.off,
             onPressed: () {
               HapticFeedback.selectionClick();
               bloc.add(const FlashToggled());
             },
             child: Icon(
-              switch (state.flashMode) {
-                FlashMode.auto => Icons.flash_auto,
-                FlashMode.always => Icons.flash_on,
-                _ => Icons.flash_off,
-              },
+              state.isVideoMode
+                  ? (state.flashMode == FlashMode.torch
+                      ? Icons.flashlight_on
+                      : Icons.flashlight_off)
+                  : switch (state.flashMode) {
+                      FlashMode.auto => Icons.flash_auto,
+                      FlashMode.always => Icons.flash_on,
+                      _ => Icons.flash_off,
+                    },
               size: 17,
               color: state.flashMode != FlashMode.off
                   ? const Color(0xFFE09F3E)
@@ -248,8 +291,11 @@ class CameraScreen extends StatelessWidget {
           const SizedBox(width: 6),
           _MetallicSwitchButton(
             tooltip: 'Ganti Kamera',
-            onPressed: state.canCapture
-                ? () => bloc.add(const CameraSwitched())
+            onPressed: state.canCapture && !state.isRecording
+                ? () {
+                    HapticFeedback.selectionClick();
+                    bloc.add(const CameraSwitched());
+                  }
                 : null,
             child: const Icon(
               Icons.cameraswitch_outlined,
@@ -262,12 +308,13 @@ class CameraScreen extends StatelessWidget {
     );
   }
 
-  /// Bottom brushed-metal chassis holding Body/Lens/Film deck & mechanical shutter.
+  /// Bottom brushed-metal chassis holding Mode/Resolution/FPS bar,
+  /// Body/Camcorder + Lens + Film/Tape selector deck, and shutter/REC release.
   Widget _buildRetroBottomDeck(BuildContext context, CameraState state) {
     final bloc = context.read<CameraBloc>();
 
     return Container(
-      padding: const EdgeInsets.only(top: 12, bottom: 14),
+      padding: const EdgeInsets.only(top: 10, bottom: 12),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -281,10 +328,16 @@ class CameraScreen extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          _buildModeAndVideoFormatStrip(context, state),
+          const SizedBox(height: 8),
           GearSelectorBar(
+            availableCameras: state.availableCameras,
+            availableFilms: state.availableFilms,
             selectedCamera: state.selectedCamera,
             selectedLens: state.selectedLens,
             selectedFilm: state.selectedFilm,
+            isVideoMode: state.isVideoMode,
+            isRecording: state.isRecording,
             onCameraSelected: (camera) {
               HapticFeedback.selectionClick();
               bloc.add(VintageCameraSelected(camera));
@@ -298,13 +351,12 @@ class CameraScreen extends StatelessWidget {
               bloc.add(FilmSelected(film));
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 26),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                // Left: Slide-mount gallery thumbnail linked to swipeable PreviewScreen
                 _GalleryThumbButton(
                   key: const ValueKey('preview_thumbnail_button'),
                   latestAsset: state.galleryAssets.isNotEmpty
@@ -312,128 +364,59 @@ class CameraScreen extends StatelessWidget {
                       : null,
                   fallbackFilePath: state.lastCapturedPhoto?.filePath,
                   photoCount: state.galleryAssets.length,
-                  onTap: () {
-                    if (state.hasPreviewablePhotos) {
-                      _openPreview(context, state);
-                    } else {
-                      bloc.add(const GalleryOpened());
-                    }
-                  },
+                  onTap: state.isRecording
+                      ? () {}
+                      : () {
+                          if (state.hasPreviewablePhotos) {
+                            _openPreview(context, state);
+                          } else {
+                            bloc.add(const GalleryOpened());
+                          }
+                        },
                 ),
-
-                // Center: Machined metallic shutter release button
+                _buildMainShutterOrRecButton(context, state),
                 GestureDetector(
-                  key: const ValueKey('shutter_button'),
-                  onTap: state.canCapture
-                      ? () {
-                          HapticFeedback.heavyImpact();
-                          SystemSound.play(SystemSoundType.click);
-                          bloc.add(const PhotoCaptured());
-                        }
-                      : null,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 150),
-                    opacity: state.canCapture ? 1.0 : 0.45,
+                  key: const ValueKey('open_gallery_button'),
+                  onTap: state.isRecording
+                      ? null
+                      : () => bloc.add(const GalleryOpened()),
+                  child: Opacity(
+                    opacity: state.isRecording ? 0.35 : 1.0,
                     child: Container(
-                      width: 78,
-                      height: 78,
-                      padding: const EdgeInsets.all(5),
+                      width: 54,
+                      height: 54,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: const LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
-                          colors: [Color(0xFF7B766E), Color(0xFF2B2925)],
+                          colors: [Color(0xFF2E2C28), Color(0xFF191815)],
                         ),
                         border: Border.all(
-                          color: const Color(0xFF9C968B),
-                          width: 1.5,
+                          color: const Color(0xFF47433D),
+                          width: 1.2,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.6),
-                            blurRadius: 10,
-                            offset: const Offset(0, 4),
+                      ),
+                      child: const Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.photo_library_outlined,
+                            color: Color(0xFFD5CFC4),
+                            size: 19,
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'PHOTOS',
+                            style: TextStyle(
+                              fontFamily: 'Courier',
+                              color: Color(0xFF9C968B),
+                              fontSize: 7.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ],
                       ),
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFF1A1916),
-                        ),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: state.status == CameraStatus.capturing
-                                ? const RadialGradient(
-                                    colors: [
-                                      Color(0xFFE09F3E),
-                                      Color(0xFF9C661A),
-                                    ],
-                                  )
-                                : const RadialGradient(
-                                    center: Alignment(-0.25, -0.25),
-                                    colors: [
-                                      Color(0xFFF3EFE6),
-                                      Color(0xFFB5AFA4),
-                                    ],
-                                  ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Container(
-                            width: 10,
-                            height: 10,
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Color(0xFFC93B2B),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Right: Direct native iOS Photos shortcut button
-                GestureDetector(
-                  key: const ValueKey('open_gallery_button'),
-                  onTap: () => bloc.add(const GalleryOpened()),
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF2E2C28), Color(0xFF191815)],
-                      ),
-                      border: Border.all(
-                        color: const Color(0xFF47433D),
-                        width: 1.2,
-                      ),
-                    ),
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.photo_library_outlined,
-                          color: Color(0xFFD5CFC4),
-                          size: 19,
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          'PHOTOS',
-                          style: TextStyle(
-                            fontFamily: 'Courier',
-                            color: Color(0xFF9C968B),
-                            fontSize: 7.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 ),
@@ -441,6 +424,254 @@ class CameraScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildModeAndVideoFormatStrip(BuildContext context, CameraState state) {
+    final bloc = context.read<CameraBloc>();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(
+        children: [
+          // PHOTO | VIDEO physical toggle
+          Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0E0D0C),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFF2F2C28)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ModePill(
+                  key: const ValueKey('mode_photo_button'),
+                  label: 'PHOTO',
+                  isSelected: !state.isVideoMode,
+                  onTap: state.isRecording
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          bloc.add(const CaptureModeChanged(CaptureMode.photo));
+                        },
+                ),
+                _ModePill(
+                  key: const ValueKey('mode_video_button'),
+                  label: 'VIDEO',
+                  isSelected: state.isVideoMode,
+                  accentColor: const Color(0xFFD93829),
+                  onTap: state.isRecording
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          bloc.add(const CaptureModeChanged(CaptureMode.video));
+                        },
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+          // Resolution (1080p / 4K) & FPS (24 / 30 / 60) controls in Video mode
+          if (state.isVideoMode)
+            Opacity(
+              opacity: state.isRecording ? 0.45 : 1.0,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Resolution pill (tap to switch 1080p <-> 4K)
+                  GestureDetector(
+                    key: const ValueKey('video_resolution_button'),
+                    onTap: state.isRecording
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            final next =
+                                state.videoResolution == VideoResolution.hd1080
+                                    ? VideoResolution.uhd4k
+                                    : VideoResolution.hd1080;
+                            bloc.add(VideoResolutionSelected(next));
+                          },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF23211D),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: state.videoResolution == VideoResolution.uhd4k
+                              ? const Color(0xFFE09F3E)
+                              : const Color(0xFF3E3A34),
+                        ),
+                      ),
+                      child: Text(
+                        state.videoResolution.label,
+                        style: TextStyle(
+                          fontFamily: 'Courier',
+                          color: state.videoResolution == VideoResolution.uhd4k
+                              ? const Color(0xFFE09F3E)
+                              : const Color(0xFFEAE4D8),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  // FPS segmented selector (24 | 30 | 60)
+                  Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E0D0C),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFF2F2C28)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final fps in VideoFps.values)
+                          GestureDetector(
+                            key: ValueKey('video_fps_${fps.value}'),
+                            onTap: state.isRecording
+                                ? null
+                                : () {
+                                    HapticFeedback.selectionClick();
+                                    bloc.add(VideoFpsSelected(fps));
+                                  },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: state.videoFps == fps
+                                    ? const Color(0xFF35312B)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                fps.label,
+                                style: TextStyle(
+                                  fontFamily: 'Courier',
+                                  color: state.videoFps == fps
+                                      ? const Color(0xFFE09F3E)
+                                      : const Color(0xFF7D7870),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainShutterOrRecButton(BuildContext context, CameraState state) {
+    final bloc = context.read<CameraBloc>();
+    final isVideo = state.isVideoMode;
+    final isRecording = state.isRecording;
+    final enabled = isVideo ? (state.canCapture || isRecording) : state.canCapture;
+
+    return GestureDetector(
+      key: const ValueKey('shutter_button'),
+      onTap: enabled
+          ? () {
+              HapticFeedback.heavyImpact();
+              SystemSound.play(SystemSoundType.click);
+              if (isVideo) {
+                bloc.add(const VideoRecordingToggled());
+              } else {
+                bloc.add(const PhotoCaptured());
+              }
+            }
+          : null,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 150),
+        opacity: enabled ? 1.0 : 0.45,
+        child: Container(
+          width: 76,
+          height: 76,
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF7B766E), Color(0xFF2B2925)],
+            ),
+            border: Border.all(
+              color: isRecording
+                  ? const Color(0xFFFF3B30)
+                  : const Color(0xFF9C968B),
+              width: 1.6,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: isRecording
+                    ? const Color(0x66FF3B30)
+                    : Colors.black.withValues(alpha: 0.6),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Container(
+            padding: const EdgeInsets.all(5),
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(0xFF1A1916),
+            ),
+            alignment: Alignment.center,
+            child: isVideo
+                ? AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: isRecording ? 24 : 52,
+                    height: isRecording ? 24 : 52,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD93829),
+                      borderRadius: BorderRadius.circular(isRecording ? 6 : 26),
+                    ),
+                  )
+                : Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: state.status == CameraStatus.capturing
+                          ? const RadialGradient(
+                              colors: [
+                                Color(0xFFE09F3E),
+                                Color(0xFF9C661A),
+                              ],
+                            )
+                          : const RadialGradient(
+                              center: Alignment(-0.25, -0.25),
+                              colors: [
+                                Color(0xFFF3EFE6),
+                                Color(0xFFB5AFA4),
+                              ],
+                            ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xFFC93B2B),
+                      ),
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }
@@ -457,6 +688,52 @@ class CameraScreen extends StatelessWidget {
       ),
     );
     bloc.add(const GalleryRefreshed());
+  }
+}
+
+class _ModePill extends StatelessWidget {
+  const _ModePill({
+    super.key,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+    this.accentColor = const Color(0xFFE09F3E),
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback? onTap;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? accentColor.withValues(alpha: 0.22)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: isSelected ? accentColor : Colors.transparent,
+            width: 1,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Courier',
+            color: isSelected ? Colors.white : const Color(0xFF7D7870),
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -479,25 +756,28 @@ class _MetallicSwitchButton extends StatelessWidget {
       message: tooltip,
       child: GestureDetector(
         onTap: onPressed,
-        child: Container(
-          width: 36,
-          height: 36,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF33302B), Color(0xFF1A1916)],
+        child: Opacity(
+          opacity: onPressed == null ? 0.45 : 1.0,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF33302B), Color(0xFF1A1916)],
+              ),
+              border: Border.all(
+                color: isActive
+                    ? const Color(0xFFE09F3E)
+                    : const Color(0xFF433F39),
+                width: 1.1,
+              ),
             ),
-            border: Border.all(
-              color: isActive
-                  ? const Color(0xFFE09F3E)
-                  : const Color(0xFF433F39),
-              width: 1.1,
-            ),
+            child: child,
           ),
-          child: child,
         ),
       ),
     );
@@ -553,6 +833,8 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
 
   @override
   Widget build(BuildContext context) {
+    final isVideoThumb = widget.latestAsset?.type == AssetType.video;
+
     return GestureDetector(
       onTap: widget.onTap,
       child: Stack(
@@ -572,7 +854,20 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(5),
-              child: _buildPreviewContent(),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _buildPreviewContent(),
+                  if (isVideoThumb)
+                    const Center(
+                      child: Icon(
+                        Icons.play_circle_filled,
+                        color: Colors.white70,
+                        size: 20,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           if (widget.photoCount > 0)
@@ -623,7 +918,7 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
 
   Widget _buildFallbackContent() {
     final path = widget.fallbackFilePath;
-    if (path != null && File(path).existsSync()) {
+    if (path != null && File(path).existsSync() && !path.endsWith('.mov')) {
       return Image.file(File(path), fit: BoxFit.cover);
     }
     return const ColoredBox(

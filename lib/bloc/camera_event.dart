@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import '../models/camera_lens.dart';
 import '../models/film_stock.dart';
+import '../models/video_settings.dart';
 import '../models/vintage_camera.dart';
 
 sealed class CameraEvent extends Equatable {
@@ -13,6 +14,37 @@ sealed class CameraEvent extends Equatable {
 
 final class CameraInitialized extends CameraEvent {
   const CameraInitialized();
+}
+
+final class CameraResumed extends CameraEvent {
+  const CameraResumed();
+}
+
+final class CaptureModeChanged extends CameraEvent {
+  const CaptureModeChanged(this.mode);
+
+  final CaptureMode mode;
+
+  @override
+  List<Object?> get props => [mode];
+}
+
+final class VideoResolutionSelected extends CameraEvent {
+  const VideoResolutionSelected(this.resolution);
+
+  final VideoResolution resolution;
+
+  @override
+  List<Object?> get props => [resolution];
+}
+
+final class VideoFpsSelected extends CameraEvent {
+  const VideoFpsSelected(this.fps);
+
+  final VideoFps fps;
+
+  @override
+  List<Object?> get props => [fps];
 }
 
 final class VintageCameraSelected extends CameraEvent {
@@ -56,6 +88,10 @@ final class CameraSwitched extends CameraEvent {
 
 final class PhotoCaptured extends CameraEvent {
   const PhotoCaptured();
+}
+
+final class VideoRecordingToggled extends CameraEvent {
+  const VideoRecordingToggled();
 }
 
 final class GalleryOpened extends CameraEvent {

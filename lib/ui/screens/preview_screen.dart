@@ -3,11 +3,12 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../models/captured_photo.dart';
 
-/// Full-screen swipeable photo preview connected directly to the iOS Photos
-/// library so users can slide seamlessly to previous gallery photos.
+/// Full-screen swipeable media preview (photos & videos) connected directly
+/// to the iOS Photos library so users can slide seamlessly through previous items.
 class PreviewScreen extends StatefulWidget {
   const PreviewScreen({
     super.key,
@@ -43,7 +44,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, _itemCount > 0 ? _itemCount - 1 : 0);
+    _currentIndex =
+        widget.initialIndex.clamp(0, _itemCount > 0 ? _itemCount - 1 : 0);
     _pageController = PageController(initialPage: _currentIndex);
     _stripController = ScrollController();
   }
@@ -103,7 +105,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _itemCount > 0 ? 'ROLL ${_currentIndex + 1} / $_itemCount' : 'PREVIEW',
+              _itemCount > 0
+                  ? '${currentAsset?.type == AssetType.video ? 'VIDEO' : 'ROLL'} ${_currentIndex + 1} / $_itemCount'
+                  : 'PREVIEW',
               style: const TextStyle(
                 fontFamily: 'Courier',
                 fontSize: 13.5,
@@ -146,7 +150,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
         child: _itemCount == 0
             ? const Center(
                 child: Text(
-                  'Belum ada foto di Galeri Photos.',
+                  'Belum ada foto atau video di Galeri Photos.',
                   style: TextStyle(color: Colors.white54),
                 ),
               )
@@ -161,9 +165,23 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       },
                       itemBuilder: (context, index) {
                         if (_usingGalleryAssets) {
-                          return _buildAssetPage(widget.galleryAssets[index]);
+                          final asset = widget.galleryAssets[index];
+                          if (asset.type == AssetType.video) {
+                            return _VideoAssetPlayer(
+                              key: ValueKey('video_asset_${asset.id}'),
+                              asset: asset,
+                            );
+                          }
+                          return _buildImageAssetPage(asset);
                         }
-                        return _buildLocalFilePage(widget.latestCapturedPhoto!);
+                        final fallback = widget.latestCapturedPhoto!;
+                        if (fallback.isVideo) {
+                          return _VideoFilePlayer(
+                            key: ValueKey('video_file_${fallback.filePath}'),
+                            filePath: fallback.filePath,
+                          );
+                        }
+                        return _buildLocalImagePage(fallback);
                       },
                     ),
                   ),
@@ -176,7 +194,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
-  Widget _buildAssetPage(AssetEntity asset) {
+  Widget _buildImageAssetPage(AssetEntity asset) {
     return FutureBuilder<Uint8List?>(
       future: _loadFullImage(asset),
       builder: (context, snapshot) {
@@ -222,7 +240,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
-  Widget _buildLocalFilePage(CapturedPhoto photo) {
+  Widget _buildLocalImagePage(CapturedPhoto photo) {
     final file = File(photo.filePath);
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -297,6 +315,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
         itemBuilder: (context, index) {
           final asset = widget.galleryAssets[index];
           final isActive = index == _currentIndex;
+          final isVideo = asset.type == AssetType.video;
+
           return GestureDetector(
             onTap: () => _jumpToPage(index),
             child: AnimatedContainer(
@@ -313,19 +333,48 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 ),
               ),
               clipBehavior: Clip.antiAlias,
-              child: FutureBuilder<Uint8List?>(
-                future: _loadThumb(asset),
-                builder: (context, snapshot) {
-                  final data = snapshot.data;
-                  if (data == null) {
-                    return const ColoredBox(color: Color(0xFF21201D));
-                  }
-                  return Image.memory(
-                    data,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                  );
-                },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  FutureBuilder<Uint8List?>(
+                    future: _loadThumb(asset),
+                    builder: (context, snapshot) {
+                      final data = snapshot.data;
+                      if (data == null) {
+                        return const ColoredBox(color: Color(0xFF21201D));
+                      }
+                      return Image.memory(
+                        data,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                      );
+                    },
+                  ),
+                  if (isVideo)
+                    Positioned(
+                      right: 3,
+                      bottom: 3,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 3,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                        child: Text(
+                          _formatDuration(asset.duration),
+                          style: const TextStyle(
+                            fontFamily: 'Courier',
+                            color: Colors.white,
+                            fontSize: 8,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           );
@@ -337,5 +386,194 @@ class _PreviewScreenState extends State<PreviewScreen> {
   String _formatDateTime(DateTime dt) {
     String two(int n) => n.toString().padLeft(2, '0');
     return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final m = totalSeconds ~/ 60;
+    final s = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+}
+
+class _VideoAssetPlayer extends StatefulWidget {
+  const _VideoAssetPlayer({super.key, required this.asset});
+
+  final AssetEntity asset;
+
+  @override
+  State<_VideoAssetPlayer> createState() => _VideoAssetPlayerState();
+}
+
+class _VideoAssetPlayerState extends State<_VideoAssetPlayer> {
+  Future<File?>? _fileFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _fileFuture = widget.asset.file;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<File?>(
+      future: _fileFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(
+              color: Color(0xFFE09F3E),
+              strokeWidth: 2,
+            ),
+          );
+        }
+        final file = snapshot.data;
+        if (file == null || !file.existsSync()) {
+          return const Center(
+            child: Icon(
+              Icons.videocam_off_outlined,
+              color: Colors.white38,
+              size: 48,
+            ),
+          );
+        }
+        return _VideoFilePlayer(filePath: file.path);
+      },
+    );
+  }
+}
+
+class _VideoFilePlayer extends StatefulWidget {
+  const _VideoFilePlayer({super.key, required this.filePath});
+
+  final String filePath;
+
+  @override
+  State<_VideoFilePlayer> createState() => _VideoFilePlayerState();
+}
+
+class _VideoFilePlayerState extends State<_VideoFilePlayer> {
+  late final VideoPlayerController _controller;
+  bool _initialized = false;
+  bool _muted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.file(File(widget.filePath))
+      ..setLooping(true)
+      ..initialize().then((_) {
+        if (!mounted) return;
+        setState(() => _initialized = true);
+        _controller.play();
+      });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _togglePlayPause() {
+    if (!_initialized) return;
+    setState(() {
+      if (_controller.value.isPlaying) {
+        _controller.pause();
+      } else {
+        _controller.play();
+      }
+    });
+  }
+
+  void _toggleMute() {
+    if (!_initialized) return;
+    setState(() {
+      _muted = !_muted;
+      _controller.setVolume(_muted ? 0.0 : 1.0);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_initialized) {
+      return const Center(
+        child: CircularProgressIndicator(
+          color: Color(0xFFE09F3E),
+          strokeWidth: 2,
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Center(
+        child: GestureDetector(
+          onTap: _togglePlayPause,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: AspectRatio(
+              aspectRatio: _controller.value.aspectRatio,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  VideoPlayer(_controller),
+                  if (!_controller.value.isPlaying)
+                    Container(
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: const Color(0xFFE09F3E),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow,
+                        color: Colors.white,
+                        size: 34,
+                      ),
+                    ),
+                  Positioned(
+                    right: 10,
+                    bottom: 14,
+                    child: GestureDetector(
+                      onTap: _toggleMute,
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.6),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          _muted ? Icons.volume_off : Icons.volume_up,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: VideoProgressIndicator(
+                      _controller,
+                      allowScrubbing: true,
+                      colors: const VideoProgressColors(
+                        playedColor: Color(0xFFE09F3E),
+                        bufferedColor: Color(0x44FFFFFF),
+                        backgroundColor: Color(0x33000000),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

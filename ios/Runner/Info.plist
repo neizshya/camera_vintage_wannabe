@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Aplikasi ini membutuhkan akses kamera untuk mengambil foto dengan filter kamera jadul.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Aplikasi ini membutuhkan akses mikrofon untuk merekam audio pada video kamera jadul.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Aplikasi ini membutuhkan izin untuk menyimpan hasil foto secara otomatis ke Galeri Photos Anda.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -9,6 +9,7 @@ class CapturedPhoto extends Equatable {
     required this.filmName,
     required this.capturedAt,
     this.savedToGallery = true,
+    this.isVideo = false,
   });
 
   final String filePath;
@@ -17,6 +18,7 @@ class CapturedPhoto extends Equatable {
   final String filmName;
   final DateTime capturedAt;
   final bool savedToGallery;
+  final bool isVideo;
 
   String get gearSummary => '$cameraName • $lensName • $filmName';
 
@@ -28,5 +30,6 @@ class CapturedPhoto extends Equatable {
         filmName,
         capturedAt,
         savedToGallery,
+        isVideo,
       ];
 }

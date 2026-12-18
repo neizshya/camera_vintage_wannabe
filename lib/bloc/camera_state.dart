@@ -7,6 +7,7 @@ import '../models/camera_lens.dart';
 import '../models/captured_photo.dart';
 import '../models/film_stock.dart';
 import '../models/filter_config.dart';
+import '../models/video_settings.dart';
 import '../models/vintage_camera.dart';
 
 enum CameraStatus {
@@ -15,6 +16,8 @@ enum CameraStatus {
   ready,
   unavailable,
   capturing,
+  recording,
+  processingVideo,
   saved,
   error,
 }
@@ -22,6 +25,9 @@ enum CameraStatus {
 class CameraState extends Equatable {
   const CameraState({
     this.status = CameraStatus.initial,
+    this.captureMode = CaptureMode.photo,
+    this.videoResolution = VideoResolution.hd1080,
+    this.videoFps = VideoFps.fps30,
     required this.selectedCamera,
     required this.selectedLens,
     required this.selectedFilm,
@@ -30,6 +36,7 @@ class CameraState extends Equatable {
     this.lastCapturedPhoto,
     this.galleryAssets = const <AssetEntity>[],
     this.shotCount = 0,
+    this.recordingStartedAt,
     this.errorMessage,
   });
 
@@ -37,6 +44,9 @@ class CameraState extends Equatable {
     const defaultCamera = VintagePresets.canonEos300;
     return CameraState(
       status: CameraStatus.initial,
+      captureMode: CaptureMode.photo,
+      videoResolution: VideoResolution.hd1080,
+      videoFps: VideoFps.fps30,
       selectedCamera: defaultCamera,
       selectedLens: defaultCamera.defaultLens,
       selectedFilm: VintagePresets.kodakGold200,
@@ -46,6 +56,9 @@ class CameraState extends Equatable {
   }
 
   final CameraStatus status;
+  final CaptureMode captureMode;
+  final VideoResolution videoResolution;
+  final VideoFps videoFps;
   final VintageCamera selectedCamera;
   final CameraLens selectedLens;
   final FilmStock selectedFilm;
@@ -54,7 +67,29 @@ class CameraState extends Equatable {
   final CapturedPhoto? lastCapturedPhoto;
   final List<AssetEntity> galleryAssets;
   final int shotCount;
+  final DateTime? recordingStartedAt;
   final String? errorMessage;
+
+  bool get isVideoMode => captureMode == CaptureMode.video;
+  bool get isRecording => status == CameraStatus.recording;
+  bool get isBusy =>
+      status == CameraStatus.capturing ||
+      status == CameraStatus.processingVideo ||
+      status == CameraStatus.loading;
+
+  List<VintageCamera> get availableCameras =>
+      isVideoMode ? VintagePresets.camcorders : VintagePresets.cameras;
+
+  List<FilmStock> get availableFilms {
+    if (isVideoMode) return VintagePresets.videoFilms;
+    if (selectedCamera.id == VintagePresets.leicaM6.id) {
+      return const <FilmStock>[
+        ...VintagePresets.leicaM6Films,
+        ...VintagePresets.films,
+      ];
+    }
+    return VintagePresets.films;
+  }
 
   List<CameraLens> get availableLenses => selectedCamera.availableLenses;
 
@@ -73,6 +108,9 @@ class CameraState extends Equatable {
 
   CameraState copyWith({
     CameraStatus? status,
+    CaptureMode? captureMode,
+    VideoResolution? videoResolution,
+    VideoFps? videoFps,
     VintageCamera? selectedCamera,
     CameraLens? selectedLens,
     FilmStock? selectedFilm,
@@ -81,11 +119,16 @@ class CameraState extends Equatable {
     CapturedPhoto? lastCapturedPhoto,
     List<AssetEntity>? galleryAssets,
     int? shotCount,
+    DateTime? recordingStartedAt,
+    bool clearRecordingStart = false,
     String? errorMessage,
     bool clearError = false,
   }) {
     return CameraState(
       status: status ?? this.status,
+      captureMode: captureMode ?? this.captureMode,
+      videoResolution: videoResolution ?? this.videoResolution,
+      videoFps: videoFps ?? this.videoFps,
       selectedCamera: selectedCamera ?? this.selectedCamera,
       selectedLens: selectedLens ?? this.selectedLens,
       selectedFilm: selectedFilm ?? this.selectedFilm,
@@ -94,6 +137,9 @@ class CameraState extends Equatable {
       lastCapturedPhoto: lastCapturedPhoto ?? this.lastCapturedPhoto,
       galleryAssets: galleryAssets ?? this.galleryAssets,
       shotCount: shotCount ?? this.shotCount,
+      recordingStartedAt: clearRecordingStart
+          ? null
+          : (recordingStartedAt ?? this.recordingStartedAt),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
@@ -101,6 +147,9 @@ class CameraState extends Equatable {
   @override
   List<Object?> get props => [
         status,
+        captureMode,
+        videoResolution,
+        videoFps,
         selectedCamera,
         selectedLens,
         selectedFilm,
@@ -109,6 +158,7 @@ class CameraState extends Equatable {
         lastCapturedPhoto,
         galleryAssets,
         shotCount,
+        recordingStartedAt,
         errorMessage,
       ];
 }

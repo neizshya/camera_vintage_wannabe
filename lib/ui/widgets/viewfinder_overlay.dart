@@ -8,9 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../bloc/camera_state.dart';
 import '../../models/filter_config.dart';
 
-/// Recessed optical viewfinder window with real-time analog film grading
-/// (ColorMatrix + lifted matte shadows + highlight split-tone + organic light leak
-/// + vignette + grain), mechanical shutter curtain blackout, and retro tap-to-focus.
+/// Recessed optical viewfinder window with real-time analog film/camcorder grading
+/// (ColorMatrix + matte lifted shadows + highlight split-tone + light leak
+/// + VHS/Hi8 scanlines + vignette + grain), mechanical shutter curtain,
+/// live camcorder REC HUD, and retro tap-to-focus.
 class ViewfinderOverlay extends StatefulWidget {
   const ViewfinderOverlay({
     super.key,
@@ -19,6 +20,9 @@ class ViewfinderOverlay extends StatefulWidget {
     required this.filter,
     this.statusMessage,
     this.onFocusTap,
+    this.onRetryInit,
+    this.recordingStartedAt,
+    this.videoFormatLabel,
   });
 
   final CameraController? controller;
@@ -26,6 +30,9 @@ class ViewfinderOverlay extends StatefulWidget {
   final FilterConfig filter;
   final String? statusMessage;
   final ValueChanged<Offset>? onFocusTap;
+  final VoidCallback? onRetryInit;
+  final DateTime? recordingStartedAt;
+  final String? videoFormatLabel;
 
   @override
   State<ViewfinderOverlay> createState() => _ViewfinderOverlayState();
@@ -33,9 +40,20 @@ class ViewfinderOverlay extends StatefulWidget {
 
 class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
   bool _shutterCurtainClosed = false;
+  bool _recDotVisible = true;
+  int _grainFrame = 0;
   Offset? _focusUiPoint;
   Timer? _curtainTimer;
   Timer? _focusTimer;
+  Timer? _recTimer;
+  Timer? _grainTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncRecTimer();
+    _syncGrainTimer();
+  }
 
   @override
   void didUpdateWidget(covariant ViewfinderOverlay oldWidget) {
@@ -44,13 +62,57 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         widget.status == CameraStatus.capturing) {
       _triggerShutterCurtain();
     }
+    if (oldWidget.status != widget.status) {
+      _syncRecTimer();
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.status != widget.status ||
+        oldWidget.filter.grainIntensity != widget.filter.grainIntensity) {
+      _syncGrainTimer();
+    }
   }
 
   @override
   void dispose() {
     _curtainTimer?.cancel();
     _focusTimer?.cancel();
+    _recTimer?.cancel();
+    _grainTimer?.cancel();
     super.dispose();
+  }
+
+  /// Animates procedural film grain dynamically when live camera is streaming.
+  void _syncGrainTimer() {
+    final isLiveStreaming = widget.controller != null &&
+        widget.controller!.value.isInitialized &&
+        widget.status != CameraStatus.loading &&
+        widget.filter.grainIntensity > 0.01;
+
+    if (isLiveStreaming) {
+      _grainTimer ??= Timer.periodic(const Duration(milliseconds: 70), (_) {
+        if (mounted) {
+          setState(() => _grainFrame = (_grainFrame + 1) & 0x7FFF);
+        }
+      });
+    } else {
+      _grainTimer?.cancel();
+      _grainTimer = null;
+    }
+  }
+
+  void _syncRecTimer() {
+    if (widget.status == CameraStatus.recording) {
+      _recTimer?.cancel();
+      _recTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        if (mounted) {
+          setState(() => _recDotVisible = !_recDotVisible);
+        }
+      });
+    } else {
+      _recTimer?.cancel();
+      _recTimer = null;
+      _recDotVisible = true;
+    }
   }
 
   void _triggerShutterCurtain() {
@@ -105,8 +167,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // 1-3. GPU-accelerated 3-stage analog film stack:
-                  // ColorMatrix -> Lifted Matte Shadow Floor (lighten) -> Highlight Warmth (softLight)
+                  // 1-3. GPU-accelerated 3-stage analog film stack
                   ColorFiltered(
                     colorFilter: ColorFilter.mode(
                       highlightTint.withValues(
@@ -148,7 +209,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
-                  // 5. Organic Multi-Band 35mm Light Leak preview
+                  // 5. Organic Multi-Band 35mm / Super8 Light Leak preview
                   if (filter.lightLeakIntensity > 0.01)
                     IgnorePointer(
                       child: DecoratedBox(
@@ -171,27 +232,42 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
-                  // 6. Subtle analog film grain overlay
+                  // 6. VHS / Hi8 Camcorder Scanlines
+                  if (filter.scanlineIntensity > 0.01)
+                    IgnorePointer(
+                      child: CustomPaint(
+                        painter: _ScanlineOverlayPainter(
+                          intensity: filter.scanlineIntensity,
+                        ),
+                      ),
+                    ),
+
+                  // 7. Dynamic animated analog film grain overlay
                   if (filter.grainIntensity > 0.01)
                     IgnorePointer(
                       child: CustomPaint(
                         painter: _GrainOverlayPainter(
                           intensity: filter.grainIntensity,
+                          frameSeed: _grainFrame,
                         ),
                       ),
                     ),
 
-                  // 7. Optical 35mm viewfinder corner brackets & split-prism reticle
+                  // 8. Optical viewfinder corner brackets & split-prism reticle
                   const IgnorePointer(
                     child: CustomPaint(
                       painter: _OpticalReticlePainter(),
                     ),
                   ),
 
-                  // 8. Retro Quartz Date Stamp preview
+                  // 9. Retro Quartz Date Stamp preview
                   if (filter.showDateStamp) _buildDateStamp(),
 
-                  // 9. Retro Tap-to-Focus AF Bracket
+                  // 10. Live 90s Camcorder Recording HUD
+                  if (widget.status == CameraStatus.recording)
+                    _buildRecordingHud(),
+
+                  // 11. Retro Tap-to-Focus AF Bracket
                   if (_focusUiPoint != null)
                     Positioned(
                       left: _focusUiPoint!.dx - 26,
@@ -229,7 +305,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
-                  // 10. Mechanical SLR Shutter Curtain Blackout Blink
+                  // 12. Mechanical SLR Shutter Curtain Blackout Blink
                   AnimatedOpacity(
                     opacity: _shutterCurtainClosed ? 1.0 : 0.0,
                     duration: const Duration(milliseconds: 55),
@@ -238,9 +314,10 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                     ),
                   ),
 
-                  // 11. Subtle Film Developing Pill while background isolate renders HD
-                  if (widget.status == CameraStatus.capturing &&
-                      !_shutterCurtainClosed)
+                  // 13. Developing / Rendering status pill
+                  if ((widget.status == CameraStatus.capturing &&
+                          !_shutterCurtainClosed) ||
+                      widget.status == CameraStatus.processingVideo)
                     Positioned(
                       top: 12,
                       left: 0,
@@ -259,10 +336,10 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                               width: 1,
                             ),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(
+                              const SizedBox(
                                 width: 10,
                                 height: 10,
                                 child: CircularProgressIndicator(
@@ -270,10 +347,12 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                                   strokeWidth: 1.6,
                                 ),
                               ),
-                              SizedBox(width: 8),
+                              const SizedBox(width: 8),
                               Text(
-                                'DEVELOPING FILM...',
-                                style: TextStyle(
+                                widget.status == CameraStatus.processingVideo
+                                    ? 'RENDERING VIDEO...'
+                                    : 'DEVELOPING FILM...',
+                                style: const TextStyle(
                                   fontFamily: 'Courier',
                                   color: Color(0xFFE09F3E),
                                   fontSize: 10,
@@ -317,7 +396,9 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
           color: const Color(0xFF0A0A09),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: const Color(0xFF3A3732),
+            color: widget.status == CameraStatus.recording
+                ? const Color(0xFFD93829)
+                : const Color(0xFF3A3732),
             width: 1.5,
           ),
           boxShadow: [
@@ -341,19 +422,82 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     );
   }
 
-  Widget _buildCameraFeed() {
-    final activeController = widget.controller;
-    if (activeController != null && activeController.value.isInitialized) {
-      return FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(
-          width: activeController.value.previewSize?.height ?? 1080,
-          height: activeController.value.previewSize?.width ?? 1920,
-          child: CameraPreview(activeController),
-        ),
-      );
-    }
+  Widget _buildRecordingHud() {
+    final elapsed = widget.recordingStartedAt != null
+        ? DateTime.now().difference(widget.recordingStartedAt!)
+        : Duration.zero;
+    final mins = elapsed.inMinutes.toString().padLeft(2, '0');
+    final secs = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
 
+    return Positioned(
+      top: 12,
+      left: 14,
+      right: 14,
+      child: IgnorePointer(
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedOpacity(
+                    opacity: _recDotVisible ? 1.0 : 0.15,
+                    duration: const Duration(milliseconds: 120),
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFF3B30),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'REC $mins:$secs',
+                    style: const TextStyle(
+                      fontFamily: 'Courier',
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (widget.videoFormatLabel != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  widget.videoFormatLabel!,
+                  style: const TextStyle(
+                    fontFamily: 'Courier',
+                    color: Color(0xFFB5E48C),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCameraFeed() {
+    // Check loading/initial FIRST so any previous CameraPreview is unmounted
+    // cleanly before CameraService disposes the old CameraController.
     if (widget.status == CameraStatus.loading ||
         widget.status == CameraStatus.initial) {
       return const ColoredBox(
@@ -362,6 +506,29 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
           child: CircularProgressIndicator(
             color: Color(0xFFE09F3E),
             strokeWidth: 2,
+          ),
+        ),
+      );
+    }
+
+    final activeController = widget.controller;
+    if (activeController != null && activeController.value.isInitialized) {
+      final previewSize = activeController.value.previewSize;
+      final previewW = (previewSize != null && previewSize.height > 0)
+          ? previewSize.height
+          : 1080.0;
+      final previewH = (previewSize != null && previewSize.width > 0)
+          ? previewSize.width
+          : 1920.0;
+
+      return FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(
+          width: previewW,
+          height: previewH,
+          child: CameraPreview(
+            activeController,
+            key: ValueKey<int>(activeController.cameraId),
           ),
         ),
       );
@@ -400,6 +567,18 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
               height: 1.4,
             ),
           ),
+          if (widget.status == CameraStatus.error &&
+              widget.onRetryInit != null) ...[
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: widget.onRetryInit,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE09F3E),
+                foregroundColor: const Color(0xFF141311),
+              ),
+              child: const Text('Buka Ulang Kamera'),
+            ),
+          ],
         ],
       ),
     );
@@ -436,6 +615,27 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
   }
 }
 
+class _ScanlineOverlayPainter extends CustomPainter {
+  const _ScanlineOverlayPainter({required this.intensity});
+
+  final double intensity;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.black.withValues(alpha: (intensity * 0.34).clamp(0.0, 0.24))
+      ..strokeWidth = 1.0;
+
+    for (var y = 0.0; y < size.height; y += 3.5) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScanlineOverlayPainter oldDelegate) =>
+      oldDelegate.intensity != intensity;
+}
+
 class _OpticalReticlePainter extends CustomPainter {
   const _OpticalReticlePainter();
 
@@ -449,7 +649,6 @@ class _OpticalReticlePainter extends CustomPainter {
     const pad = 14.0;
     const len = 14.0;
 
-    // Corner framelines
     canvas.drawLine(const Offset(pad, pad), const Offset(pad + len, pad), bracketPaint);
     canvas.drawLine(const Offset(pad, pad), const Offset(pad, pad + len), bracketPaint);
     canvas.drawLine(Offset(size.width - pad, pad), Offset(size.width - pad - len, pad), bracketPaint);
@@ -467,7 +666,6 @@ class _OpticalReticlePainter extends CustomPainter {
       bracketPaint,
     );
 
-    // Classic split-prism center rangefinder circle
     final center = Offset(size.width / 2, size.height / 2);
     final reticlePaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.24)
@@ -492,14 +690,18 @@ class _OpticalReticlePainter extends CustomPainter {
 }
 
 class _GrainOverlayPainter extends CustomPainter {
-  const _GrainOverlayPainter({required this.intensity});
+  const _GrainOverlayPainter({
+    required this.intensity,
+    required this.frameSeed,
+  });
 
   final double intensity;
+  final int frameSeed;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final dotCount = (intensity * 850).round().clamp(60, 460);
-    final rng = math.Random(1998);
+    final dotCount = (intensity * 900).round().clamp(70, 500);
+    final rng = math.Random(1998 + frameSeed * 7919);
     final lightPaint = Paint()
       ..color = Colors.white.withValues(alpha: intensity * 0.13);
     final darkPaint = Paint()
@@ -517,5 +719,5 @@ class _GrainOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GrainOverlayPainter oldDelegate) =>
-      oldDelegate.intensity != intensity;
+      oldDelegate.intensity != intensity || oldDelegate.frameSeed != frameSeed;
 }

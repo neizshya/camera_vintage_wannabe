@@ -1,30 +1,37 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/vintage_presets.dart';
 import '../../models/camera_lens.dart';
 import '../../models/film_stock.dart';
 import '../../models/vintage_camera.dart';
 
 enum GearTab { camera, lens, film }
 
-/// Tactile 90s analog camera selector deck for Body, Mount Lens, and Film Roll.
+/// Tactile 90s analog selector deck for Body/Camcorder, Mount Lens, and Film/Tape.
 class GearSelectorBar extends StatefulWidget {
   const GearSelectorBar({
     super.key,
+    required this.availableCameras,
+    required this.availableFilms,
     required this.selectedCamera,
     required this.selectedLens,
     required this.selectedFilm,
     required this.onCameraSelected,
     required this.onLensSelected,
     required this.onFilmSelected,
+    this.isVideoMode = false,
+    this.isRecording = false,
   });
 
+  final List<VintageCamera> availableCameras;
+  final List<FilmStock> availableFilms;
   final VintageCamera selectedCamera;
   final CameraLens selectedLens;
   final FilmStock selectedFilm;
   final ValueChanged<VintageCamera> onCameraSelected;
   final ValueChanged<CameraLens> onLensSelected;
   final ValueChanged<FilmStock> onFilmSelected;
+  final bool isVideoMode;
+  final bool isRecording;
 
   @override
   State<GearSelectorBar> createState() => _GearSelectorBarState();
@@ -39,9 +46,9 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
       mainAxisSize: MainAxisSize.min,
       children: [
         _buildDialTabs(),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         SizedBox(
-          height: 82,
+          height: 78,
           child: switch (_activeTab) {
             GearTab.camera => _buildCameraList(),
             GearTab.lens => _buildLensList(),
@@ -66,8 +73,8 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
           children: [
             _buildTabButton(
               tab: GearTab.camera,
-              label: 'BODY',
-              badge: '${VintagePresets.cameras.length}',
+              label: widget.isVideoMode ? 'CAM' : 'BODY',
+              badge: '${widget.availableCameras.length}',
             ),
             const SizedBox(width: 4),
             _buildTabButton(
@@ -80,7 +87,7 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
             const SizedBox(width: 4),
             _buildTabButton(
               tab: GearTab.film,
-              label: 'FILM',
+              label: widget.isVideoMode ? 'TAPE' : 'FILM',
               badge: 'ISO ${widget.selectedFilm.iso}',
               dotColor: Color(widget.selectedFilm.accentColorValue),
             ),
@@ -103,7 +110,7 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
         onTap: () => setState(() => _activeTab = tab),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
           decoration: BoxDecoration(
             gradient: isSelected
                 ? const LinearGradient(
@@ -141,12 +148,12 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
                   color: isSelected
                       ? const Color(0xFFF3C677)
                       : const Color(0xFF8B867D),
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.0,
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 4),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                 decoration: BoxDecoration(
@@ -176,19 +183,24 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
 
   Widget _buildCameraList() {
     return ListView.separated(
-      key: const PageStorageKey<String>('camera_list'),
+      key: PageStorageKey<String>(
+        widget.isVideoMode ? 'camcorder_list' : 'camera_list',
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       scrollDirection: Axis.horizontal,
-      itemCount: VintagePresets.cameras.length,
+      itemCount: widget.availableCameras.length,
       separatorBuilder: (_, _) => const SizedBox(width: 8),
       itemBuilder: (context, index) {
-        final camera = VintagePresets.cameras[index];
+        final camera = widget.availableCameras[index];
         final isSelected = camera == widget.selectedCamera;
-        return _CameraBodyCard(
-          key: ValueKey('camera_card_${camera.id}'),
-          camera: camera,
-          isSelected: isSelected,
-          onTap: () => widget.onCameraSelected(camera),
+        return Opacity(
+          opacity: widget.isRecording && !isSelected ? 0.45 : 1.0,
+          child: _CameraBodyCard(
+            key: ValueKey('camera_card_${camera.id}'),
+            camera: camera,
+            isSelected: isSelected,
+            onTap: () => widget.onCameraSelected(camera),
+          ),
         );
       },
     );
@@ -219,19 +231,24 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
 
   Widget _buildFilmList() {
     return ListView.separated(
-      key: const PageStorageKey<String>('film_list'),
+      key: PageStorageKey<String>(
+        widget.isVideoMode ? 'tape_list' : 'film_list',
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       scrollDirection: Axis.horizontal,
-      itemCount: VintagePresets.films.length,
+      itemCount: widget.availableFilms.length,
       separatorBuilder: (_, _) => const SizedBox(width: 8),
       itemBuilder: (context, index) {
-        final film = VintagePresets.films[index];
+        final film = widget.availableFilms[index];
         final isSelected = film == widget.selectedFilm;
-        return _FilmCanisterCard(
-          key: ValueKey('film_card_${film.id}'),
-          film: film,
-          isSelected: isSelected,
-          onTap: () => widget.onFilmSelected(film),
+        return Opacity(
+          opacity: widget.isRecording && !isSelected ? 0.45 : 1.0,
+          child: _FilmCanisterCard(
+            key: ValueKey('film_card_${film.id}'),
+            film: film,
+            isSelected: isSelected,
+            onTap: () => widget.onFilmSelected(film),
+          ),
         );
       },
     );
@@ -252,12 +269,18 @@ class _CameraBodyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ratioLabel = camera.hasPolaroidFrame || camera.frameRatio == 1.0
+        ? '1:1'
+        : ((camera.frameRatio - 16 / 9).abs() < 0.05
+            ? '16:9'
+            : ((camera.frameRatio - 4 / 3).abs() < 0.05 ? '4:3' : '3:2'));
+
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
         width: 152,
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
@@ -338,9 +361,7 @@ class _CameraBodyCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  camera.hasPolaroidFrame
-                      ? '1:1'
-                      : (camera.frameRatio == 4 / 3 ? '4:3' : '3:2'),
+                  ratioLabel,
                   style: const TextStyle(
                     fontFamily: 'Courier',
                     color: Color(0xFF7B766E),
@@ -379,7 +400,7 @@ class _LensBarrelCard extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
         width: 148,
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(9),
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFF262420) : const Color(0xFF161513),
           borderRadius: BorderRadius.circular(10),
@@ -428,7 +449,6 @@ class _LensBarrelCard extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            // Mini focus-ring tick marks
             Text(
               isFixed ? 'FIXED • $cameraName' : 'MOUNT • $cameraName',
               maxLines: 1,
@@ -478,14 +498,10 @@ class _FilmCanisterCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Row(
           children: [
-            // 35mm film canister color stripe
-            Container(
-              width: 10,
-              color: canisterColor,
-            ),
+            Container(width: 10, color: canisterColor),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+                padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,

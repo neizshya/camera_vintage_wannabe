@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import 'camera_lens.dart';
 import 'film_stock.dart';
+import 'selective_hsl_config.dart';
 import 'vintage_camera.dart';
 
 /// Combined visual & optical configuration generated from camera + lens + film.
@@ -11,15 +12,18 @@ class FilterConfig extends Equatable {
     required this.vignetteIntensity,
     required this.grainIntensity,
     required this.lightLeakIntensity,
+    required this.scanlineIntensity,
     required this.softness,
     required this.chromaticAberration,
     required this.shadowLift,
+    required this.highlightCeiling,
     required this.shadowTintValue,
     required this.highlightTintValue,
     required this.highlightTintStrength,
     required this.contrastStrength,
     required this.halationStrength,
     required this.halationColorValue,
+    this.selectiveHsl,
     required this.portraitAspectRatio,
     required this.zoomLevel,
     required this.hasPolaroidFrame,
@@ -50,6 +54,7 @@ class FilterConfig extends Equatable {
           .toDouble(),
       grainIntensity: film.grainIntensity.clamp(0.0, 1.0).toDouble(),
       lightLeakIntensity: camera.lightLeakIntensity.clamp(0.0, 1.0).toDouble(),
+      scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
       chromaticAberration:
           (lens.chromaticAberration + (camera.hasFixedLens ? 0.14 : 0.0))
@@ -57,6 +62,7 @@ class FilterConfig extends Equatable {
               .toDouble(),
       shadowLift:
           (film.shadowLift + polaroidFadeBoost).clamp(0.0, 0.32).toDouble(),
+      highlightCeiling: film.highlightCeiling.clamp(0.85, 1.0).toDouble(),
       shadowTintValue: film.shadowTintValue,
       highlightTintValue: film.highlightTintValue,
       highlightTintStrength: film.highlightTintStrength.clamp(0.0, 0.6).toDouble(),
@@ -65,6 +71,7 @@ class FilterConfig extends Equatable {
           .clamp(0.0, 1.0)
           .toDouble(),
       halationColorValue: film.halationColorValue,
+      selectiveHsl: film.selectiveHsl,
       portraitAspectRatio: camera.portraitAspectRatio,
       zoomLevel: lens.zoomLevel.clamp(1.0, 4.0).toDouble(),
       hasPolaroidFrame: camera.hasPolaroidFrame,
@@ -76,15 +83,18 @@ class FilterConfig extends Equatable {
   final double vignetteIntensity;
   final double grainIntensity;
   final double lightLeakIntensity;
+  final double scanlineIntensity;
   final double softness;
   final double chromaticAberration;
   final double shadowLift;
+  final double highlightCeiling;
   final int shadowTintValue;
   final int highlightTintValue;
   final double highlightTintStrength;
   final double contrastStrength;
   final double halationStrength;
   final int halationColorValue;
+  final SelectiveHslConfig? selectiveHsl;
   final double portraitAspectRatio;
   final double zoomLevel;
   final bool hasPolaroidFrame;
@@ -121,15 +131,18 @@ class FilterConfig extends Equatable {
         vignetteIntensity,
         grainIntensity,
         lightLeakIntensity,
+        scanlineIntensity,
         softness,
         chromaticAberration,
         shadowLift,
+        highlightCeiling,
         shadowTintValue,
         highlightTintValue,
         highlightTintStrength,
         contrastStrength,
         halationStrength,
         halationColorValue,
+        selectiveHsl,
         portraitAspectRatio,
         zoomLevel,
         hasPolaroidFrame,

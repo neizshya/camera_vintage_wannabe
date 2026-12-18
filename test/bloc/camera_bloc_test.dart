@@ -8,10 +8,12 @@ import 'package:vintage_camera/bloc/camera_state.dart';
 import 'package:vintage_camera/data/vintage_presets.dart';
 import 'package:vintage_camera/models/captured_photo.dart';
 import 'package:vintage_camera/models/filter_config.dart';
+import 'package:vintage_camera/models/video_settings.dart';
 import 'package:vintage_camera/services/camera_service.dart';
 import 'package:vintage_camera/services/gallery_service.dart';
 import 'package:vintage_camera/services/image_processor.dart';
 import 'package:vintage_camera/services/metadata_service.dart';
+import 'package:vintage_camera/services/video_processor.dart';
 
 class _MockCameraService extends Mock implements CameraService {}
 
@@ -21,14 +23,20 @@ class _MockGalleryService extends Mock implements GalleryService {}
 
 class _MockMetadataService extends Mock implements MetadataService {}
 
+class _MockVideoProcessor extends Mock implements VideoProcessor {}
+
 void main() {
   late _MockCameraService cameraService;
   late _MockImageProcessor imageProcessor;
   late _MockGalleryService galleryService;
   late _MockMetadataService metadataService;
+  late _MockVideoProcessor videoProcessor;
 
   setUpAll(() {
     registerFallbackValue(FlashMode.off);
+    registerFallbackValue(ResolutionPreset.max);
+    registerFallbackValue(VideoResolution.hd1080);
+    registerFallbackValue(VideoFps.fps30);
     registerFallbackValue(VintagePresets.canonEos300);
     registerFallbackValue(VintagePresets.canonEos300.defaultLens);
     registerFallbackValue(VintagePresets.kodakGold200);
@@ -47,11 +55,22 @@ void main() {
     imageProcessor = _MockImageProcessor();
     galleryService = _MockGalleryService();
     metadataService = _MockMetadataService();
+    videoProcessor = _MockVideoProcessor();
 
     when(() => cameraService.isInitialized).thenReturn(true);
     when(() => cameraService.dispose()).thenAnswer((_) async {});
     when(() => cameraService.setZoomLevel(any())).thenAnswer((_) async {});
     when(() => cameraService.setFlashMode(any())).thenAnswer((_) async {});
+    when(
+      () => cameraService.initialize(
+        direction: any(named: 'direction'),
+        initialZoom: any(named: 'initialZoom'),
+        initialFlashMode: any(named: 'initialFlashMode'),
+        enableAudio: any(named: 'enableAudio'),
+        resolutionPreset: any(named: 'resolutionPreset'),
+        fps: any(named: 'fps'),
+      ),
+    ).thenAnswer((_) async {});
     when(
       () => galleryService.loadRecentPhotos(count: any(named: 'count')),
     ).thenAnswer((_) async => const []);
@@ -74,6 +93,7 @@ void main() {
       imageProcessor: imageProcessor,
       galleryService: galleryService,
       metadataService: metadataService,
+      videoProcessor: videoProcessor,
       clock: () => fixedNow ?? DateTime(2026, 12, 17, 18, 45),
     );
   }
@@ -102,8 +122,12 @@ void main() {
       setUp: () {
         when(
           () => cameraService.initialize(
+            direction: any(named: 'direction'),
             initialZoom: any(named: 'initialZoom'),
             initialFlashMode: any(named: 'initialFlashMode'),
+            enableAudio: any(named: 'enableAudio'),
+            resolutionPreset: any(named: 'resolutionPreset'),
+            fps: any(named: 'fps'),
           ),
         ).thenThrow(const CameraUnavailableException('Simulator'));
       },
@@ -227,6 +251,141 @@ void main() {
           ),
         ).called(1);
         verify(() => galleryService.saveImage('/tmp/vintage_1.jpg')).called(1);
+      },
+    );
+    blocTest<CameraBloc, CameraState>(
+      'switching to video mode selects Handycam Hi8 camcorder, Hi8 tape, and reinitializes with audio/FPS',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(status: CameraStatus.ready),
+      act: (bloc) => bloc.add(const CaptureModeChanged(CaptureMode.video)),
+      wait: const Duration(milliseconds: 60),
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.loading,
+          captureMode: CaptureMode.video,
+          selectedCamera: VintagePresets.sonyHandycamHi8,
+          selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+          selectedFilm: VintagePresets.hi8Tape,
+          isDateStampEnabled: true,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          captureMode: CaptureMode.video,
+          selectedCamera: VintagePresets.sonyHandycamHi8,
+          selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+          selectedFilm: VintagePresets.hi8Tape,
+          isDateStampEnabled: true,
+        ),
+      ],
+      verify: (_) {
+        verify(
+          () => cameraService.initialize(
+            initialZoom: VintagePresets.sonyHandycamHi8.defaultLens.zoomLevel,
+            initialFlashMode: FlashMode.off,
+            enableAudio: true,
+            resolutionPreset: ResolutionPreset.veryHigh,
+            fps: 30,
+          ),
+        ).called(1);
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'records, renders GPU vintage video, and saves to iOS Photos',
+      setUp: () {
+        when(() => cameraService.startVideoRecording()).thenAnswer((_) async {});
+        when(() => cameraService.stopVideoRecording())
+            .thenAnswer((_) async => '/tmp/raw_clip.mov');
+        when(
+          () => videoProcessor.processVideo(
+            sourcePath: any(named: 'sourcePath'),
+            filter: any(named: 'filter'),
+            camera: any(named: 'camera'),
+            lens: any(named: 'lens'),
+            film: any(named: 'film'),
+            resolution: any(named: 'resolution'),
+            fps: any(named: 'fps'),
+            recordedAt: any(named: 'recordedAt'),
+          ),
+        ).thenAnswer((_) async => '/tmp/vintage_clip.mov');
+        when(() => galleryService.saveVideo('/tmp/vintage_clip.mov'))
+            .thenAnswer((_) async {});
+      },
+      build: () => buildBloc(fixedNow: DateTime(2026, 12, 18, 7, 0)),
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        captureMode: CaptureMode.video,
+        videoResolution: VideoResolution.uhd4k,
+        videoFps: VideoFps.fps60,
+        selectedCamera: VintagePresets.sonyHandycamHi8,
+        selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+        selectedFilm: VintagePresets.hi8Tape,
+      ),
+      act: (bloc) async {
+        bloc.add(const VideoRecordingToggled());
+        await Future<void>.delayed(Duration.zero);
+        bloc.add(const VideoRecordingToggled());
+      },
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.recording,
+          captureMode: CaptureMode.video,
+          videoResolution: VideoResolution.uhd4k,
+          videoFps: VideoFps.fps60,
+          selectedCamera: VintagePresets.sonyHandycamHi8,
+          selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+          selectedFilm: VintagePresets.hi8Tape,
+          recordingStartedAt: DateTime(2026, 12, 18, 7, 0),
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.processingVideo,
+          captureMode: CaptureMode.video,
+          videoResolution: VideoResolution.uhd4k,
+          videoFps: VideoFps.fps60,
+          selectedCamera: VintagePresets.sonyHandycamHi8,
+          selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+          selectedFilm: VintagePresets.hi8Tape,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.saved,
+          captureMode: CaptureMode.video,
+          videoResolution: VideoResolution.uhd4k,
+          videoFps: VideoFps.fps60,
+          selectedCamera: VintagePresets.sonyHandycamHi8,
+          selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+          selectedFilm: VintagePresets.hi8Tape,
+          shotCount: 1,
+          lastCapturedPhoto: CapturedPhoto(
+            filePath: '/tmp/vintage_clip.mov',
+            cameraName: VintagePresets.sonyHandycamHi8.name,
+            lensName: VintagePresets.sonyHandycamHi8.defaultLens.name,
+            filmName: VintagePresets.hi8Tape.name,
+            capturedAt: DateTime(2026, 12, 18, 7, 0),
+            savedToGallery: true,
+            isVideo: true,
+          ),
+        ),
+      ],
+      verify: (_) {
+        verify(() => galleryService.saveVideo('/tmp/vintage_clip.mov')).called(1);
+      },
+    );
+    blocTest<CameraBloc, CameraState>(
+      'selecting Leica M6 auto-loads M6 Classic and exposes 3 M6 variants at front of film list',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.leicaM6)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.leicaM6,
+          selectedLens: VintagePresets.leicaM6.defaultLens,
+          selectedFilm: VintagePresets.m6Classic,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(3).toList(),
+          VintagePresets.leicaM6Films,
+        );
       },
     );
   });
