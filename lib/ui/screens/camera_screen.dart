@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -23,6 +24,9 @@ class CameraScreen extends StatefulWidget {
 
 class _CameraScreenState extends State<CameraScreen>
     with WidgetsBindingObserver {
+  String? _developingPolaroidPath;
+  Timer? _polaroidDismissTimer;
+
   @override
   void initState() {
     super.initState();
@@ -31,8 +35,26 @@ class _CameraScreenState extends State<CameraScreen>
 
   @override
   void dispose() {
+    _polaroidDismissTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _triggerPolaroidDevelop(String filePath) {
+    _polaroidDismissTimer?.cancel();
+    setState(() => _developingPolaroidPath = filePath);
+    _polaroidDismissTimer = Timer(const Duration(milliseconds: 5200), () {
+      if (mounted) {
+        setState(() => _developingPolaroidPath = null);
+      }
+    });
+  }
+
+  void _dismissPolaroidDevelop() {
+    _polaroidDismissTimer?.cancel();
+    if (_developingPolaroidPath != null && mounted) {
+      setState(() => _developingPolaroidPath = null);
+    }
   }
 
   @override
@@ -62,6 +84,9 @@ class _CameraScreenState extends State<CameraScreen>
                 state.lastCapturedPhoto != null) {
               HapticFeedback.mediumImpact();
               final isVideo = state.lastCapturedPhoto!.isVideo;
+              if (!isVideo && state.selectedCamera.hasPolaroidFrame) {
+                _triggerPolaroidDevelop(state.lastCapturedPhoto!.filePath);
+              }
               messenger.showSnackBar(
                 SnackBar(
                   behavior: SnackBarBehavior.floating,
@@ -117,17 +142,35 @@ class _CameraScreenState extends State<CameraScreen>
                       horizontal: 14,
                       vertical: 6,
                     ),
-                    child: ViewfinderOverlay(
-                      controller: bloc.cameraController,
-                      status: state.status,
-                      filter: state.activeFilter,
-                      statusMessage: state.errorMessage,
-                      onFocusTap: bloc.focusAt,
-                      onRetryInit: () => bloc.add(const CameraInitialized()),
-                      recordingStartedAt: state.recordingStartedAt,
-                      videoFormatLabel: state.isVideoMode
-                          ? '${state.videoResolution.label} ${state.videoFps.label}P'
-                          : null,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        ViewfinderOverlay(
+                          controller: bloc.cameraController,
+                          status: state.status,
+                          filter: state.activeFilter,
+                          statusMessage: state.errorMessage,
+                          onFocusTap: bloc.focusAt,
+                          onRetryInit: () => bloc.add(const CameraInitialized()),
+                          recordingStartedAt: state.recordingStartedAt,
+                          videoFormatLabel: state.isVideoMode
+                              ? '${state.videoResolution.label} ${state.videoFps.label}P'
+                              : null,
+                        ),
+                        if (_developingPolaroidPath != null)
+                          Positioned(
+                            bottom: 8,
+                            child: _PolaroidDevelopingCard(
+                              key: ValueKey(_developingPolaroidPath),
+                              filePath: _developingPolaroidPath!,
+                              onTap: () {
+                                _dismissPolaroidDevelop();
+                                _openPreview(context, state);
+                              },
+                              onClose: _dismissPolaroidDevelop,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -929,6 +972,152 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
         color: Color(0xFF7B766E),
         size: 22,
       ),
+    );
+  }
+}
+
+/// Ejected Polaroid 600 instant print animation:
+/// fades smoothly from opacifier blue-grey (#5E717A) into the full developed image.
+class _PolaroidDevelopingCard extends StatefulWidget {
+  const _PolaroidDevelopingCard({
+    super.key,
+    required this.filePath,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  final String filePath;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  State<_PolaroidDevelopingCard> createState() =>
+      _PolaroidDevelopingCardState();
+}
+
+class _PolaroidDevelopingCardState extends State<_PolaroidDevelopingCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _ejectSlide;
+  late final Animation<double> _opacifierFade;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3400),
+    )..forward();
+
+    _ejectSlide = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.14, curve: Curves.easeOutCubic),
+    );
+    _opacifierFade = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.14, 1.0, curve: Curves.easeInOutCubic),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final opacifierAlpha = (1.0 - _opacifierFade.value).clamp(0.0, 1.0);
+        final isReady = _opacifierFade.value > 0.92;
+
+        return Transform.translate(
+          offset: Offset(0, (1.0 - _ejectSlide.value) * 32),
+          child: Opacity(
+            opacity: _ejectSlide.value,
+            child: GestureDetector(
+              onTap: widget.onTap,
+              child: Container(
+                width: 146,
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF6F5F0),
+                  borderRadius: BorderRadius.circular(3),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 1,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(1),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (File(widget.filePath).existsSync())
+                              Image.file(
+                                File(widget.filePath),
+                                fit: BoxFit.cover,
+                                alignment: Alignment.topCenter,
+                              )
+                            else
+                              const ColoredBox(color: Color(0xFF242E2B)),
+                            // Opacifier blue-grey chemical layer slowly clearing
+                            ColoredBox(
+                              color: const Color(0xFF5E717A)
+                                  .withValues(alpha: opacifierAlpha * 0.96),
+                            ),
+                            Positioned(
+                              top: 4,
+                              right: 4,
+                              child: GestureDetector(
+                                onTap: widget.onClose,
+                                child: Container(
+                                  width: 20,
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.close,
+                                    size: 12,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      isReady ? 'POLAROID 600 • TAP' : 'DEVELOPING 600...',
+                      style: const TextStyle(
+                        fontFamily: 'Courier',
+                        color: Color(0xFF4A4842),
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

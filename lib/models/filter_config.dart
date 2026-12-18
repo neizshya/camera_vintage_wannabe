@@ -15,11 +15,15 @@ class FilterConfig extends Equatable {
     required this.lightLeakIntensity,
     this.curvedBarrelLightLeak = false,
     this.verticalDoorLightLeak = false,
+    this.polaroidChemistryArtifacts = false,
+    this.roughFilmMaskBorder = false,
     required this.scanlineIntensity,
     required this.softness,
+    this.ortonGlowStrength = 0.0,
     required this.clarityBoost,
     required this.centerWeightedSharpness,
     this.smearyCornerStrength = 0.0,
+    this.holgaSweetSpotOptics = false,
     required this.chromaticAberration,
     required this.sicFlareStrength,
     required this.barrelDistortion,
@@ -55,7 +59,8 @@ class FilterConfig extends Equatable {
       lensAndCamera,
     );
 
-    final polaroidFadeBoost = camera.hasPolaroidFrame ? 0.08 : 0.0;
+    final polaroidFadeBoost =
+        (camera.hasPolaroidFrame && film.shadowLift < 0.085) ? 0.04 : 0.0;
 
     return FilterConfig(
       colorMatrix: combinedMatrix,
@@ -69,11 +74,15 @@ class FilterConfig extends Equatable {
           .toDouble(),
       curvedBarrelLightLeak: film.curvedBarrelLightLeak,
       verticalDoorLightLeak: film.verticalDoorLightLeak,
+      polaroidChemistryArtifacts: film.polaroidChemistryArtifacts,
+      roughFilmMaskBorder: film.roughFilmMaskBorder,
       scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
+      ortonGlowStrength: lens.ortonGlowStrength.clamp(0.0, 0.4).toDouble(),
       clarityBoost: lens.clarityBoost.clamp(0.0, 0.5).toDouble(),
       centerWeightedSharpness: lens.centerWeightedSharpness,
       smearyCornerStrength: lens.smearyCornerStrength.clamp(0.0, 1.0).toDouble(),
+      holgaSweetSpotOptics: lens.holgaSweetSpotOptics,
       chromaticAberration: lens.chromaticAberration.clamp(0.0, 1.0).toDouble(),
       sicFlareStrength: lens.sicFlareStrength.clamp(0.0, 1.0).toDouble(),
       barrelDistortion: lens.barrelDistortion.clamp(0.0, 0.06).toDouble(),
@@ -105,11 +114,15 @@ class FilterConfig extends Equatable {
   final double lightLeakIntensity;
   final bool curvedBarrelLightLeak;
   final bool verticalDoorLightLeak;
+  final bool polaroidChemistryArtifacts;
+  final bool roughFilmMaskBorder;
   final double scanlineIntensity;
   final double softness;
+  final double ortonGlowStrength;
   final double clarityBoost;
   final bool centerWeightedSharpness;
   final double smearyCornerStrength;
+  final bool holgaSweetSpotOptics;
   final double chromaticAberration;
   final double sicFlareStrength;
   final double barrelDistortion;
@@ -163,11 +176,15 @@ class FilterConfig extends Equatable {
         lightLeakIntensity,
         curvedBarrelLightLeak,
         verticalDoorLightLeak,
+        polaroidChemistryArtifacts,
+        roughFilmMaskBorder,
         scanlineIntensity,
         softness,
+        ortonGlowStrength,
         clarityBoost,
         centerWeightedSharpness,
         smearyCornerStrength,
+        holgaSweetSpotOptics,
         chromaticAberration,
         sicFlareStrength,
         barrelDistortion,

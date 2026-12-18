@@ -129,6 +129,31 @@ class SelectiveHslConfig extends Equatable {
     vibranceBoost: -0.10,
   );
 
+  /// Polaroid 600 Instant Chemistry HSL profile:
+  /// - Muted pastel saturation (-15%–22%) while keeping retro Orange, Yellow, & Turquoise Blue character
+  /// - Blue shifted strongly toward Cyan/Teal (turquoise Polaroid skies)
+  static const SelectiveHslConfig polaroid600 = SelectiveHslConfig(
+    greenHueShiftDeg: 10.0,
+    greenSaturationScale: 0.80,
+    yellowHueShiftDeg: -4.0,
+    orangeSaturationScale: 0.94,
+    orangeLuminanceBoost: 0.08,
+    blueHueShiftDeg: -14.0,
+    blueSaturationScale: 0.92,
+    vibranceBoost: -0.14,
+  );
+
+  /// Holga 120N 6x6 Medium Format Lo-Fi HSL profile:
+  /// - Rich nostalgic saturation in center (+8%), soft glowing skin tones (Hue +2°, Lum +8%)
+  static const SelectiveHslConfig holga120n = SelectiveHslConfig(
+    greenHueShiftDeg: 6.0,
+    greenSaturationScale: 1.04,
+    redToOrangeHueShiftDeg: 2.0,
+    orangeLuminanceBoost: 0.08,
+    blueSaturationScale: 1.08,
+    vibranceBoost: 0.08,
+  );
+
   final double greenHueShiftDeg;
   final double greenSaturationScale;
   final double yellowHueShiftDeg;

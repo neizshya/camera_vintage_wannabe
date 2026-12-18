@@ -16,8 +16,10 @@ class CameraLens extends Equatable {
     this.clarityBoost = 0.0,
     this.centerWeightedSharpness = false,
     this.smearyCornerStrength = 0.0,
+    this.holgaSweetSpotOptics = false,
     this.chromaticAberration = 0.0,
     this.halationBoost = 0.0,
+    this.ortonGlowStrength = 0.0,
     this.sicFlareStrength = 0.0,
     this.barrelDistortion = 0.0,
     this.colorMatrix = identityColorMatrix,
@@ -51,11 +53,18 @@ class CameraLens extends Equatable {
   /// (e.g. Olympus µ[mju:]-II 35mm f/2.8 wide-open).
   final double smearyCornerStrength;
 
+  /// Holga 120N 60mm f/8 plastic optics: crisp 30% center sweet spot with heavy
+  /// radial/zoom blur (-30% to -45%) & color shift toward extreme dark corners.
+  final bool holgaSweetSpotOptics;
+
   /// Subtle radial RGB fringing near frame corners (0.0–1.0).
   final double chromaticAberration;
 
   /// Extra optical highlight bloom/glow from vintage glass coatings (0.0–1.0).
   final double halationBoost;
+
+  /// Whole-frame soft Orton / diffusion glow (e.g. 0.10–0.15 for Polaroid 600 plastic lens).
+  final double ortonGlowStrength;
 
   /// Subtle emerald/magenta coating ghost flare when facing strong light sources.
   final double sicFlareStrength;
@@ -79,8 +88,10 @@ class CameraLens extends Equatable {
         clarityBoost,
         centerWeightedSharpness,
         smearyCornerStrength,
+        holgaSweetSpotOptics,
         chromaticAberration,
         halationBoost,
+        ortonGlowStrength,
         sicFlareStrength,
         barrelDistortion,
         colorMatrix,

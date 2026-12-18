@@ -27,6 +27,8 @@ class FilmStock extends Equatable {
     this.lightLeakBoost = 0.0,
     this.curvedBarrelLightLeak = false,
     this.verticalDoorLightLeak = false,
+    this.polaroidChemistryArtifacts = false,
+    this.roughFilmMaskBorder = false,
     this.selectiveHsl,
   });
 
@@ -73,6 +75,12 @@ class FilmStock extends Equatable {
   /// Renders fiery red-orange (#FF2A00–#FF9900) vertical film-door light leaks on frame edges (Lomo LC-A).
   final bool verticalDoorLightLeak;
 
+  /// Adds subtle horizontal roller pressure marks and top-corner blue-white opacification fog (Polaroid 600).
+  final bool polaroidChemistryArtifacts;
+
+  /// Adds an authentic rough, slightly asymmetric black 6x6 plastic film-gate mask border (Holga 120N).
+  final bool roughFilmMaskBorder;
+
   /// Optional per-hue selective HSL grading (e.g., Leica M6 / EOS 300 / Contax G2 profiles).
   final SelectiveHslConfig? selectiveHsl;
 
@@ -98,6 +106,8 @@ class FilmStock extends Equatable {
         lightLeakBoost,
         curvedBarrelLightLeak,
         verticalDoorLightLeak,
+        polaroidChemistryArtifacts,
+        roughFilmMaskBorder,
         selectiveHsl,
       ];
 }

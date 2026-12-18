@@ -531,58 +531,51 @@ class VintagePresets {
     name: 'Polaroid 600',
     era: '90s–00s',
     typeLabel: 'Instant 1:1',
-    description: 'Kamera instan klasik 1:1 dengan bingkai putih & fade milky.',
+    description:
+        'Instan 1:1 legendaris (10.7×8.8cm #F6F5F0): bayangan milky 26/255, Orton glow, langit turquoise, & animasi developing.',
     frameRatio: 1 / 1,
-    baseVignette: 0.24,
+    baseVignette: 0.18,
     hasPolaroidFrame: true,
     defaultDateStamp: false,
+    // Neutral optical baseline so 600 Warm Flash, Cool Flash, and Opacifier control exact chemistry.
     colorMatrix: <double>[
-      0.95,
-      0.08,
-      0.03,
-      0,
-      18,
-      0.03,
-      0.94,
-      0.03,
-      0,
-      16,
-      0.02,
-      0.06,
-      0.84,
-      0,
-      18,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
         id: 'polaroid_116_std',
-        name: '116mm Standard',
+        name: '116mm f/11 Plastic',
         focalLength: '116mm',
-        description: 'Lensa standar kamera instan Polaroid 600.',
+        description:
+            'Lensa plastik 1 elemen f/11: soft focus -30%, Orton diffusion glow 13%, vignette -26%, & CA 1.5–2px.',
         zoomLevel: 1.0,
+        make: 'Polaroid',
         focalLengthMm: 116,
         aperture: 11.0,
-        vignetteBoost: 0.10,
-        chromaticAberration: 0.24,
-        halationBoost: 0.24,
+        vignetteBoost: 0.08,
+        softness: 0.72,
+        ortonGlowStrength: 0.13,
+        chromaticAberration: 0.48,
+        halationBoost: 0.12,
       ),
       CameraLens(
         id: 'polaroid_closeup',
         name: 'Close-Up Slider',
         focalLength: 'Close-Up',
-        description: 'Mode slider close-up klasik dengan glow dreamy.',
+        description:
+            'Mode slider close-up 0.6–1.2m dengan dreamy Orton diffusion glow 16% & vignette -29%.',
         zoomLevel: 1.5,
+        make: 'Polaroid',
         focalLengthMm: 116,
         aperture: 11.0,
-        vignetteBoost: 0.18,
-        softness: 0.24,
-        chromaticAberration: 0.36,
-        halationBoost: 0.36,
+        vignetteBoost: 0.11,
+        softness: 0.84,
+        ortonGlowStrength: 0.16,
+        chromaticAberration: 0.54,
+        halationBoost: 0.16,
       ),
     ],
   );
@@ -594,58 +587,51 @@ class VintagePresets {
     era: '90s–00s',
     typeLabel: 'Medium 1:1',
     description:
-        'Kamera toy medium format 6x6: light leak kuat & vignette gelap.',
+        'Toy medium format 6x6: sweet spot 30% tengah, dreamy radial blur sudut, vignette masker -62%, CA 2.5–4px, & light leak.',
     frameRatio: 1 / 1,
-    baseVignette: 0.48,
-    lightLeakIntensity: 0.72,
+    baseVignette: 0.44,
+    tunnelVignette: true,
+    lightLeakIntensity: 0.54,
     defaultDateStamp: false,
+    // Neutral optical baseline so Holga 120 Color, 6x6 Mask, and 120 B&W control exact magenta/shadow grading.
     colorMatrix: <double>[
-      1.08,
-      0.06,
-      0.00,
-      0,
-      6,
-      0.00,
-      1.00,
-      0.06,
-      0,
-      2,
-      0.03,
-      0.00,
-      0.90,
-      0,
-      8,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
         id: 'holga_60_plastic',
         name: '60mm f/8 Plastic',
         focalLength: '60mm',
-        description: 'Lensa plastik 6x6 dengan dreamy glow & CA kuat.',
+        description:
+            'Lensa plastik 60mm f/8: sweet spot 30% tengah, dreamy radial blur sudut, vignette -62%, CA 2.5–4px, barrel +3.8%.',
         zoomLevel: 1.0,
+        make: 'Holga',
         focalLengthMm: 60,
         aperture: 8.0,
-        vignetteBoost: 0.24,
-        chromaticAberration: 0.65,
-        halationBoost: 0.38,
+        vignetteBoost: 0.18,
+        holgaSweetSpotOptics: true,
+        chromaticAberration: 0.94,
+        barrelDistortion: 0.038,
+        halationBoost: 0.14,
       ),
       CameraLens(
         id: 'holga_60_soft',
         name: '60mm Vignette+',
         focalLength: '60mm+',
-        description: 'Mode sudut gelap ekstra ala kamera toy Hong Kong.',
+        description:
+            'Masker 6x6 ekstra gelap -68% dengan dreamy tunnel blur, barrel +4.2%, & glow plastik kuat.',
         zoomLevel: 1.25,
+        make: 'Holga',
         focalLengthMm: 60,
         aperture: 8.0,
-        vignetteBoost: 0.34,
-        softness: 0.28,
-        chromaticAberration: 0.78,
-        halationBoost: 0.48,
+        vignetteBoost: 0.24,
+        holgaSweetSpotOptics: true,
+        chromaticAberration: 0.98,
+        barrelDistortion: 0.042,
+        halationBoost: 0.20,
       ),
     ],
   );
@@ -1221,6 +1207,209 @@ class VintagePresets {
   static const List<FilmStock> fujiQuickSnapFilms = <FilmStock>[
     quickSnap400,
     quickSnapFlash,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2H. PRESET KHUSUS POLAROID 600 (Warm Flash, Cool Flash, & Opacifier Roller)
+  // ---------------------------------------------------------------------------
+
+  /// 600 Warm Flash (Warm Ambient Polaroid 600 Instant Chemistry + Built-in Flash):
+  /// - Milky shadow lift 26/255 (~0.102), creamy highlight bloom 247/255 (~0.970)
+  /// - Warm golden cast (+500K) + Amber/Magenta (+5) tint, shadow #242E2B, highlight #FFF5D6 (20%)
+  /// - Muted pastel saturation (-18%) with turquoise blue skies & soft ISO 640 emulsion grain
+  static const FilmStock polaroid600Warm = FilmStock(
+    id: 'polaroid_600_warm_flash',
+    name: '600 Warm Flash',
+    iso: 640,
+    era: '600 Warm',
+    description:
+        'Emulsi Polaroid 600 suhu hangat (+500K, amber/magenta +5) + Built-in Flash creamy & langit turquoise.',
+    accentColorValue: 0xFFE6B87A,
+    grainIntensity: 0.28,
+    shadowLift: 0.102,
+    highlightCeiling: 0.970,
+    shadowTintValue: 0xFF242E2B,
+    highlightTintValue: 0xFFFFF5D6,
+    highlightTintStrength: 0.20,
+    contrastStrength: 0.05,
+    halationStrength: 0.16,
+    halationColorValue: 0xFFFFF5D6,
+    directFlashStrength: 0.72,
+    selectiveHsl: SelectiveHslConfig.polaroid600,
+    // Warm (+500K) + subtle Amber/Magenta (+5) + muted pastel saturation (-18%)
+    colorMatrix: <double>[
+      0.94, 0.07, 0.04, 0, 5,
+      0.04, 0.89, 0.05, 0, 2,
+      0.04, 0.07, 0.80, 0, 3,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// 600 Cool Flash (Cool Ambient Polaroid 600 Chemistry + Built-in Flash):
+  /// - Milky shadow lift 27/255 (~0.106), highlight ceiling 247/255 (~0.970)
+  /// - Warm instant base (+360K) shifted toward cool Green (-5) tint for crisp 90s indoor/winter look
+  static const FilmStock polaroid600Cool = FilmStock(
+    id: 'polaroid_600_cool_flash',
+    name: '600 Cool Flash',
+    iso: 640,
+    era: '600 Cool',
+    description:
+        'Emulsi Polaroid 600 suhu dingin (tint hijau -5) + Built-in Flash, shadow #242E2B & pastel lembut.',
+    accentColorValue: 0xFF67B3A3,
+    grainIntensity: 0.30,
+    shadowLift: 0.106,
+    highlightCeiling: 0.970,
+    shadowTintValue: 0xFF242E2B,
+    highlightTintValue: 0xFFFFF5D6,
+    highlightTintStrength: 0.19,
+    contrastStrength: 0.05,
+    halationStrength: 0.16,
+    halationColorValue: 0xFFF2F7EC,
+    directFlashStrength: 0.72,
+    selectiveHsl: SelectiveHslConfig.polaroid600,
+    // Warm instant base (+360K) + cool Green (-5) ambient shift + pastel (-18%)
+    colorMatrix: <double>[
+      0.89, 0.07, 0.04, 0, 2,
+      0.04, 0.94, 0.05, 0, 5,
+      0.04, 0.08, 0.82, 0, 3,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// 600 Opacifier (Vintage Polaroid 600 with Roller Marks & Blue-White Opacification Fog):
+  /// - Adds subtle horizontal roller pressure bands & top-corner opacification chemical streaks
+  static const FilmStock polaroid600Opacifier = FilmStock(
+    id: 'polaroid_600_opacifier',
+    name: '600 Opacifier',
+    iso: 640,
+    era: 'Roller Pod',
+    description:
+        'Artefak kimia 600: garis halus tekanan roller horizontal & kabut biru-putih opacifier di sudut atas.',
+    accentColorValue: 0xFF7FA6B8,
+    grainIntensity: 0.32,
+    shadowLift: 0.105,
+    highlightCeiling: 0.968,
+    shadowTintValue: 0xFF242E2B,
+    highlightTintValue: 0xFFFFF5D6,
+    highlightTintStrength: 0.21,
+    contrastStrength: 0.04,
+    halationStrength: 0.18,
+    halationColorValue: 0xFFEAF4F8,
+    directFlashStrength: 0.68,
+    polaroidChemistryArtifacts: true,
+    selectiveHsl: SelectiveHslConfig.polaroid600,
+    colorMatrix: <double>[
+      0.92, 0.07, 0.04, 0, 4,
+      0.04, 0.91, 0.05, 0, 3,
+      0.04, 0.08, 0.82, 0, 4,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> polaroid600Films = <FilmStock>[
+    polaroid600Warm,
+    polaroid600Cool,
+    polaroid600Opacifier,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2I. PRESET KHUSUS HOLGA 120N (120 Color, 6x6 Rough Mask, & 120 HP5 B&W)
+  // ---------------------------------------------------------------------------
+
+  /// Holga 120 Color (Medium Format 120 Lo-Fi Color Negative Look):
+  /// - Shadow lift 13/255 (~0.051), soft highlight bloom 244/255 (~0.957), medium S-curve (+12%)
+  /// - Warm (+350K) + internal plastic-body Magenta (+8), deep purple shadow #211B29, cream highlight #FFF2D2
+  /// - Fine-to-medium 120 medium-format grain (finer than 35mm Lomo/QuickSnap) + red-orange gaffer-tape leaks
+  static const FilmStock holga120Color = FilmStock(
+    id: 'holga_120_color',
+    name: 'Holga 120 Color',
+    iso: 400,
+    era: '120 Lo-Fi',
+    description:
+        'Medium format 120: hangat + magenta bodi plastik, bayangan ungu #211B29, leak #FF3300–#FF8800, & fine 120 grain.',
+    accentColorValue: 0xFFA855F7,
+    grainIntensity: 0.22,
+    shadowLift: 0.051,
+    highlightCeiling: 0.957,
+    shadowTintValue: 0xFF211B29,
+    highlightTintValue: 0xFFFFF2D2,
+    highlightTintStrength: 0.17,
+    contrastStrength: 0.24,
+    halationStrength: 0.18,
+    halationColorValue: 0xFFFF8800,
+    verticalDoorLightLeak: true,
+    selectiveHsl: SelectiveHslConfig.holga120n,
+    // Warm (+350K) + Magenta (+8) + rich center saturation (+8%)
+    colorMatrix: <double>[
+      1.09, -0.02, 0.01, 0, 3,
+      -0.02, 1.01, -0.01, 0, -2,
+      0.02, -0.02, 1.04, 0, 2,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// Holga 6x6 Mask (Full-Frame 120 Color + Rough Asymmetric Plastic Film-Gate Border):
+  /// - Same 120 Color medium-format chemistry framed inside a rough hand-cut 6x6 black film gate mask
+  static const FilmStock holga6x6Mask = FilmStock(
+    id: 'holga_120_6x6_mask',
+    name: 'Holga 6x6 Mask',
+    iso: 400,
+    era: 'Film Gate',
+    description:
+        'Full-frame 6x6 dengan bingkai hitam masker film kasar & tidak simetris khas cetakan negatif Holga 120N.',
+    accentColorValue: 0xFFFF5500,
+    grainIntensity: 0.23,
+    shadowLift: 0.051,
+    highlightCeiling: 0.957,
+    shadowTintValue: 0xFF211B29,
+    highlightTintValue: 0xFFFFF2D2,
+    highlightTintStrength: 0.17,
+    contrastStrength: 0.25,
+    halationStrength: 0.18,
+    halationColorValue: 0xFFFF6600,
+    verticalDoorLightLeak: true,
+    roughFilmMaskBorder: true,
+    selectiveHsl: SelectiveHslConfig.holga120n,
+    colorMatrix: <double>[
+      1.09, -0.02, 0.01, 0, 3,
+      -0.02, 1.01, -0.01, 0, -2,
+      0.02, -0.02, 1.04, 0, 2,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// Holga 120 B&W (Ilford HP5 Plus 120 Medium Format Monochrome + Rough 6x6 Mask):
+  /// - Fine-medium 120 silver grain, soft blooming highlights 244/255, lifted deep shadows 13/255
+  static const FilmStock holga120Bw = FilmStock(
+    id: 'holga_120_hp5_bw',
+    name: 'Holga 120 B&W',
+    iso: 400,
+    era: '120 HP5',
+    description:
+        'Ilford HP5 120 hitam-putih: vignette melingkar ekstrem, sweet-spot dreamy, masker 6x6 kasar, & fine 120 grain.',
+    accentColorValue: 0xFFCBD5E1,
+    grainIntensity: 0.28,
+    shadowLift: 0.051,
+    highlightCeiling: 0.957,
+    shadowTintValue: 0xFF1A181F,
+    highlightTintValue: 0xFFF5F3EE,
+    highlightTintStrength: 0.10,
+    contrastStrength: 0.28,
+    halationStrength: 0.14,
+    halationColorValue: 0xFFFFFFFF,
+    roughFilmMaskBorder: true,
+    colorMatrix: <double>[
+      0.34, 0.54, 0.12, 0, 0,
+      0.34, 0.54, 0.12, 0, 0,
+      0.34, 0.54, 0.12, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> holga120nFilms = <FilmStock>[
+    holga120Color,
+    holga6x6Mask,
+    holga120Bw,
   ];
 
   // ---------------------------------------------------------------------------

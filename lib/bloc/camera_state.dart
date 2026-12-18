@@ -124,6 +124,18 @@ class CameraState extends Equatable {
         ...VintagePresets.films,
       ];
     }
+    if (selectedCamera.id == VintagePresets.polaroid600.id) {
+      return const <FilmStock>[
+        ...VintagePresets.polaroid600Films,
+        ...VintagePresets.films,
+      ];
+    }
+    if (selectedCamera.id == VintagePresets.holga120n.id) {
+      return const <FilmStock>[
+        ...VintagePresets.holga120nFilms,
+        ...VintagePresets.films,
+      ];
+    }
     if (selectedCamera.id == VintagePresets.leicaM6.id) {
       return const <FilmStock>[
         ...VintagePresets.leicaM6Films,

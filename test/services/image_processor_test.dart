@@ -459,5 +459,120 @@ void main() {
         expect(img.decodeImage(out), isNotNull);
       }
     });
+
+    test('Polaroid 600 milky curve, Orton glow, turquoise sky, roller marks, and 10.7x8.8cm frame match spec', () {
+      final warmConfig = FilterConfig.fromGear(
+        camera: VintagePresets.polaroid600,
+        lens: VintagePresets.polaroid600.defaultLens, // 116mm f/11 Plastic
+        film: VintagePresets.polaroid600Warm,
+        showDateStamp: VintagePresets.polaroid600.defaultDateStamp,
+      );
+      final opacifierConfig = FilterConfig.fromGear(
+        camera: VintagePresets.polaroid600,
+        lens: VintagePresets.polaroid600.availableLenses[1], // Close-Up Slider
+        film: VintagePresets.polaroid600Opacifier,
+        showDateStamp: false,
+      );
+
+      final lut = ImageProcessor.buildToneLut(warmConfig);
+      // Milky shadow lift 22–30 (0–255), Creamy highlight bloom 245–250 (0–255)
+      expect(lut[0], inInclusiveRange(22.0, 30.0));
+      expect(lut[255], inInclusiveRange(245.0, 250.0));
+      // Vignette -20% to -30%, soft focus, Orton glow 10%–16%, built-in flash, #242E2B / #FFF5D6
+      expect(warmConfig.vignetteIntensity, inInclusiveRange(0.20, 0.30));
+      expect(warmConfig.softness, greaterThanOrEqualTo(0.65));
+      expect(warmConfig.ortonGlowStrength, inInclusiveRange(0.10, 0.16));
+      expect(warmConfig.directFlashStrength, greaterThanOrEqualTo(0.65));
+      expect(warmConfig.hasPolaroidFrame, isTrue);
+      expect(warmConfig.shadowTintValue, 0xFF242E2B);
+      expect(warmConfig.highlightTintValue, 0xFFFFF5D6);
+      expect(opacifierConfig.polaroidChemistryArtifacts, isTrue);
+
+      // Verify Blue -> Cyan/Teal turquoise sky shift
+      final (_, bg, bb) = ImageProcessor.applySelectiveHsl(
+        40,
+        100,
+        220,
+        SelectiveHslConfig.polaroid600,
+      );
+      expect(bg / bb, greaterThan(100 / 220));
+
+      // Process all 3 Polaroid 600 presets and verify physical 10.7x8.8cm frame proportion
+      final input = createDummyPortraitJpeg(width: 300, height: 300);
+      for (final film in VintagePresets.polaroid600Films) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.polaroid600,
+          lens: VintagePresets.polaroid600.defaultLens,
+          film: film,
+          showDateStamp: false,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        final decoded = img.decodeImage(out);
+        expect(decoded, isNotNull);
+        // Physical Polaroid 600 ratio: 10.7cm height / 8.8cm width ≈ 1.216
+        expect(decoded!.height / decoded.width, closeTo(10.7 / 8.8, 0.04));
+      }
+    });
+
+    test('Holga 120N sweet-spot optics, extreme 6x6 circular vignette, fine 120 grain, and rough mask match spec', () {
+      final colorConfig = FilterConfig.fromGear(
+        camera: VintagePresets.holga120n,
+        lens: VintagePresets.holga120n.defaultLens, // 60mm f/8 Plastic
+        film: VintagePresets.holga120Color,
+        showDateStamp: VintagePresets.holga120n.defaultDateStamp,
+      );
+      final maskConfig = FilterConfig.fromGear(
+        camera: VintagePresets.holga120n,
+        lens: VintagePresets.holga120n.availableLenses[1], // 60mm Vignette+
+        film: VintagePresets.holga6x6Mask,
+        showDateStamp: false,
+      );
+
+      final lut = ImageProcessor.buildToneLut(colorConfig);
+      // Black point 10–16 (0–255), Highlight roll-off 242–246 (0–255)
+      expect(lut[0], inInclusiveRange(10.0, 16.0));
+      expect(lut[255], inInclusiveRange(242.0, 246.0));
+      // Extreme circular vignette -55% to -70%, barrel +3% to +4.5%, heavy CA, mandatory leak, fine 120 grain
+      expect(colorConfig.vignetteIntensity, inInclusiveRange(0.55, 0.70));
+      expect(maskConfig.vignetteIntensity, inInclusiveRange(0.55, 0.70));
+      expect(colorConfig.tunnelVignette, isTrue);
+      expect(colorConfig.holgaSweetSpotOptics, isTrue);
+      expect(colorConfig.barrelDistortion, inInclusiveRange(0.030, 0.045));
+      expect(colorConfig.chromaticAberration, greaterThanOrEqualTo(0.90));
+      expect(colorConfig.lightLeakIntensity, greaterThanOrEqualTo(0.50));
+      expect(colorConfig.grainIntensity, lessThan(VintagePresets.lomoXPro400.grainIntensity));
+      expect(colorConfig.shadowTintValue, 0xFF211B29);
+      expect(colorConfig.highlightTintValue, 0xFFFFF2D2);
+      expect(maskConfig.roughFilmMaskBorder, isTrue);
+
+      // Process all 3 Holga 120N presets end-to-end and verify rough 6x6 mask border
+      final input = createDummyPortraitJpeg(width: 260, height: 320);
+      for (final film in VintagePresets.holga120nFilms) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.holga120n,
+          lens: VintagePresets.holga120n.defaultLens,
+          film: film,
+          showDateStamp: false,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18, 19, 45),
+        );
+        final decoded = img.decodeImage(out);
+        expect(decoded, isNotNull);
+        expect(decoded!.width / decoded.height, closeTo(1.0, 0.02));
+        if (film.roughFilmMaskBorder) {
+          final corner = decoded.getPixel(1, 1);
+          expect(corner.r, lessThan(20));
+          expect(corner.g, lessThan(20));
+          expect(corner.b, lessThan(20));
+        }
+      }
+    });
   });
 }

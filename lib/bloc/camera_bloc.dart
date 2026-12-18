@@ -274,6 +274,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
               VintagePresets.olympusMjuIIFilms.contains(state.selectedFilm) ||
               VintagePresets.lomoLcaFilms.contains(state.selectedFilm) ||
               VintagePresets.fujiQuickSnapFilms.contains(state.selectedFilm) ||
+              VintagePresets.polaroid600Films.contains(state.selectedFilm) ||
+              VintagePresets.holga120nFilms.contains(state.selectedFilm) ||
               VintagePresets.leicaM6Films.contains(state.selectedFilm);
 
       if (nextCamera.id == VintagePresets.canonEos300.id &&
@@ -297,6 +299,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       } else if (nextCamera.id == VintagePresets.fujiQuickSnap.id &&
           !VintagePresets.fujiQuickSnapFilms.contains(state.selectedFilm)) {
         nextFilm = VintagePresets.quickSnap400;
+      } else if (nextCamera.id == VintagePresets.polaroid600.id &&
+          !VintagePresets.polaroid600Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.polaroid600Warm;
+      } else if (nextCamera.id == VintagePresets.holga120n.id &&
+          !VintagePresets.holga120nFilms.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.holga120Color;
       } else if (nextCamera.id == VintagePresets.leicaM6.id &&
           !VintagePresets.leicaM6Films.contains(state.selectedFilm)) {
         nextFilm = VintagePresets.m6Classic;
@@ -307,6 +315,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           nextCamera.id != VintagePresets.olympusMjuII.id &&
           nextCamera.id != VintagePresets.lomoLca.id &&
           nextCamera.id != VintagePresets.fujiQuickSnap.id &&
+          nextCamera.id != VintagePresets.polaroid600.id &&
+          nextCamera.id != VintagePresets.holga120n.id &&
           nextCamera.id != VintagePresets.leicaM6.id &&
           isBodySpecificFilm) {
         nextFilm = VintagePresets.kodakGold200;

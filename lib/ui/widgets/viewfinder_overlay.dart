@@ -293,6 +293,24 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
+                  // 6. Polaroid 600 Opacification top-corner chemical haze preview
+                  if (filter.polaroidChemistryArtifacts)
+                    IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              const Color(0xFFD8ECF6).withValues(alpha: 0.24),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.24],
+                          ),
+                        ),
+                      ),
+                    ),
+
                   // 6. VHS / Hi8 Camcorder Scanlines
                   if (filter.scanlineIntensity > 0.01)
                     IgnorePointer(
@@ -320,6 +338,20 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       painter: _OpticalReticlePainter(),
                     ),
                   ),
+
+                  // 8B. Rough 6x6 Holga plastic film-gate mask preview
+                  if (filter.roughFilmMaskBorder)
+                    IgnorePointer(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: const Color(0xFF0A090B),
+                            width: 9,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
 
                   // 9. Retro Quartz Date Stamp preview
                   if (filter.showDateStamp) _buildDateStamp(),
@@ -436,10 +468,10 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
 
     if (filter.hasPolaroidFrame) {
       viewport = Container(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 34),
+        padding: const EdgeInsets.fromLTRB(9, 9, 9, 38),
         decoration: BoxDecoration(
-          color: const Color(0xFFF5F2EA),
-          borderRadius: BorderRadius.circular(4),
+          color: const Color(0xFFF6F5F0),
+          borderRadius: BorderRadius.circular(3),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.55),

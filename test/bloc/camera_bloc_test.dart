@@ -146,20 +146,20 @@ void main() {
       'selecting a different camera resets selectedLens to its defaultLens and updates zoom',
       build: buildBloc,
       act: (bloc) => bloc.add(
-        const VintageCameraSelected(VintagePresets.polaroid600),
+        const VintageCameraSelected(VintagePresets.holga120n),
       ),
       expect: () => [
         CameraState.initial().copyWith(
-          selectedCamera: VintagePresets.polaroid600,
-          selectedLens: VintagePresets.polaroid600.defaultLens,
-          selectedFilm: VintagePresets.kodakGold200,
+          selectedCamera: VintagePresets.holga120n,
+          selectedLens: VintagePresets.holga120n.defaultLens,
+          selectedFilm: VintagePresets.holga120Color,
           isDateStampEnabled: false,
         ),
       ],
       verify: (_) {
         verify(
           () => cameraService.setZoomLevel(
-            VintagePresets.polaroid600.defaultLens.zoomLevel,
+            VintagePresets.holga120n.defaultLens.zoomLevel,
           ),
         ).called(1);
       },
@@ -506,6 +506,46 @@ void main() {
         expect(
           bloc.state.availableFilms.take(2).toList(),
           VintagePresets.fujiQuickSnapFilms,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Polaroid 600 auto-loads 600 Warm Flash, disables date stamp, and exposes 3 Polaroid 600 presets at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.polaroid600)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.polaroid600,
+          selectedLens: VintagePresets.polaroid600.defaultLens,
+          selectedFilm: VintagePresets.polaroid600Warm,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(3).toList(),
+          VintagePresets.polaroid600Films,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Holga 120N auto-loads Holga 120 Color, disables date stamp, and exposes 3 Holga 120 presets at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.holga120n)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.holga120n,
+          selectedLens: VintagePresets.holga120n.defaultLens,
+          selectedFilm: VintagePresets.holga120Color,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(3).toList(),
+          VintagePresets.holga120nFilms,
         );
       },
     );
