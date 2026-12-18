@@ -352,5 +352,112 @@ void main() {
         expect(img.decodeImage(out), isNotNull);
       }
     });
+
+    test('Lomo LC-A crushed blacks, tunnel vignette, barrel distortion, dark sky blue, and door leak match spec', () {
+      final xproConfig = FilterConfig.fromGear(
+        camera: VintagePresets.lomoLca,
+        lens: VintagePresets.lomoLca.defaultLens, // Minitar-1 32mm
+        film: VintagePresets.lomoXPro400,
+        showDateStamp: VintagePresets.lomoLca.defaultDateStamp,
+      );
+      final leakConfig = FilterConfig.fromGear(
+        camera: VintagePresets.lomoLca,
+        lens: VintagePresets.lomoLca.defaultLens,
+        film: VintagePresets.lomoDoorLeak,
+        showDateStamp: false,
+      );
+
+      final lut = ImageProcessor.buildToneLut(xproConfig);
+      // Crushed blacks 0–3 (0–255), Punchy whites 252–255 (0–255)
+      expect(lut[0], inInclusiveRange(0.0, 3.0));
+      expect(lut[255], inInclusiveRange(252.0, 255.0));
+      // Heavy tunnel vignette -45% to -60%, barrel +2.5% to +3.5%, strong edge CA, no date stamp
+      expect(xproConfig.vignetteIntensity, inInclusiveRange(0.45, 0.60));
+      expect(xproConfig.tunnelVignette, isTrue);
+      expect(xproConfig.barrelDistortion, inInclusiveRange(0.025, 0.035));
+      expect(xproConfig.chromaticAberration, greaterThanOrEqualTo(0.50));
+      expect(xproConfig.smearyCornerStrength, greaterThanOrEqualTo(0.95));
+      expect(xproConfig.showDateStamp, isFalse);
+      expect(xproConfig.shadowTintValue, 0xFF0D2420);
+      expect(xproConfig.highlightTintValue, 0xFFFFE89E);
+      expect(leakConfig.lightLeakIntensity, greaterThan(0.5));
+      expect(leakConfig.verticalDoorLightLeak, isTrue);
+
+      // Verify Blue & Cyan polarizer darkening (Luminance -15%, Sat +20%)
+      final (br, bg, bb) = ImageProcessor.applySelectiveHsl(
+        70,
+        145,
+        225,
+        SelectiveHslConfig.lomoLca,
+      );
+      final origLum = 0.299 * 70 + 0.587 * 145 + 0.114 * 225;
+      final nextLum = 0.299 * br + 0.587 * bg + 0.114 * bb;
+      expect(nextLum, lessThan(origLum));
+
+      // Process all 3 Lomo LC-A presets cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 360);
+      for (final film in VintagePresets.lomoLcaFilms) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.lomoLca,
+          lens: VintagePresets.lomoLca.defaultLens,
+          film: film,
+          showDateStamp: false,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        expect(img.decodeImage(out), isNotNull);
+      }
+    });
+
+    test('Fujifilm QuickSnap milky green shadows, f/10 plastic optics, heavy CA, and Disposable Flash match spec', () {
+      final qsConfig = FilterConfig.fromGear(
+        camera: VintagePresets.fujiQuickSnap,
+        lens: VintagePresets.fujiQuickSnap.defaultLens, // 32mm f/10 Plastic
+        film: VintagePresets.quickSnap400,
+        showDateStamp: VintagePresets.fujiQuickSnap.defaultDateStamp,
+      );
+      final flashConfig = FilterConfig.fromGear(
+        camera: VintagePresets.fujiQuickSnap,
+        lens: VintagePresets.fujiQuickSnap.defaultLens,
+        film: VintagePresets.quickSnapFlash,
+        showDateStamp: false,
+      );
+
+      final lut = ImageProcessor.buildToneLut(qsConfig);
+      // Heavy milky shadow lift 18–25 (0–255), soft muted highlight ceiling 238–242 (0–255)
+      expect(lut[0], inInclusiveRange(18.0, 25.0));
+      expect(lut[255], inInclusiveRange(238.0, 242.0));
+      // Low contrast, vignette -25% to -35%, barrel +3% to +4%, heavy CA, global soft + 30% smear, no date stamp
+      expect(qsConfig.contrastStrength, lessThanOrEqualTo(0.06));
+      expect(qsConfig.vignetteIntensity, inInclusiveRange(0.25, 0.35));
+      expect(qsConfig.barrelDistortion, inInclusiveRange(0.03, 0.04));
+      expect(qsConfig.chromaticAberration, greaterThanOrEqualTo(0.80));
+      expect(qsConfig.softness, greaterThanOrEqualTo(0.45));
+      expect(qsConfig.smearyCornerStrength, greaterThanOrEqualTo(0.85));
+      expect(qsConfig.showDateStamp, isFalse);
+      expect(qsConfig.shadowTintValue, 0xFF1D332A);
+      expect(qsConfig.highlightTintValue, 0xFFF4F7E8);
+      expect(flashConfig.directFlashStrength, greaterThanOrEqualTo(0.75));
+
+      // Process both QuickSnap 400 and QuickSnap Flash cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 320);
+      for (final film in VintagePresets.fujiQuickSnapFilms) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.fujiQuickSnap,
+          lens: VintagePresets.fujiQuickSnap.defaultLens,
+          film: film,
+          showDateStamp: false,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        expect(img.decodeImage(out), isNotNull);
+      }
+    });
   });
 }

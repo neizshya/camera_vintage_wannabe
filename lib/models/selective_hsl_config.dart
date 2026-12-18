@@ -11,6 +11,7 @@ class SelectiveHslConfig extends Equatable {
     this.orangeLuminanceBoost = 0.0,
     this.blueHueShiftDeg = 0.0,
     this.blueSaturationScale = 1.0,
+    this.blueLuminanceBoost = 0.0,
     this.vibranceBoost = 0.0,
   });
 
@@ -101,6 +102,33 @@ class SelectiveHslConfig extends Equatable {
     vibranceBoost: 0.10,
   );
 
+  /// Lomo LC-A + Minitar-1 32mm f/2.8 Lomography / Cross-Process HSL profile:
+  /// - Hyper-vivid primaries (+20%–30% global saturation)
+  /// - Polarizer-like dramatic dark blue/cyan skies (Luminance -15%, Saturation +20%)
+  static const SelectiveHslConfig lomoLca = SelectiveHslConfig(
+    greenHueShiftDeg: 10.0,
+    greenSaturationScale: 1.22,
+    redToOrangeHueShiftDeg: -2.0,
+    orangeSaturationScale: 1.16,
+    blueHueShiftDeg: -6.0,
+    blueSaturationScale: 1.20,
+    blueLuminanceBoost: -0.15,
+    vibranceBoost: 0.22,
+  );
+
+  /// Fujifilm QuickSnap 32mm f/10 disposable minilab HSL profile:
+  /// - Muted pastel saturation (-10%–15%) while Fuji greens & reds stay recognizable
+  /// - Washed-out disposable flash skin tones (Hue -2°, Sat -10%, Lum +12%)
+  static const SelectiveHslConfig fujiQuickSnap = SelectiveHslConfig(
+    greenHueShiftDeg: 8.0,
+    greenSaturationScale: 0.96,
+    redToOrangeHueShiftDeg: -2.0,
+    orangeSaturationScale: 0.90,
+    orangeLuminanceBoost: 0.12,
+    blueSaturationScale: 0.84,
+    vibranceBoost: -0.10,
+  );
+
   final double greenHueShiftDeg;
   final double greenSaturationScale;
   final double yellowHueShiftDeg;
@@ -109,6 +137,7 @@ class SelectiveHslConfig extends Equatable {
   final double orangeLuminanceBoost;
   final double blueHueShiftDeg;
   final double blueSaturationScale;
+  final double blueLuminanceBoost;
   final double vibranceBoost;
 
   bool get isIdentity =>
@@ -120,6 +149,7 @@ class SelectiveHslConfig extends Equatable {
       orangeLuminanceBoost == 0.0 &&
       blueHueShiftDeg == 0.0 &&
       blueSaturationScale == 1.0 &&
+      blueLuminanceBoost == 0.0 &&
       vibranceBoost == 0.0;
 
   @override
@@ -132,6 +162,7 @@ class SelectiveHslConfig extends Equatable {
         orangeLuminanceBoost,
         blueHueShiftDeg,
         blueSaturationScale,
+        blueLuminanceBoost,
         vibranceBoost,
       ];
 }

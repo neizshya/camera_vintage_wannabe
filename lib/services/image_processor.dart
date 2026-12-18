@@ -58,9 +58,15 @@ class ImageProcessor {
     working = _cropToAspectRatio(working, filter.portraitAspectRatio);
     working = _resizeIfNeeded(working, _maxLongEdge);
 
-    // Lens MTF profile: Olympus mju-II sharp center + smeary corners,
-    // center-weighted Sonnar (Contax T2), anti-oversharpening softness, or Nikkor/Zeiss clarity.
-    if (filter.smearyCornerStrength > 0.01) {
+    // Lens MTF profile: plastic 1-element lens (global soft + 30% edge smear),
+    // sharp-center/smeary-corner (Mju-II / Lomo), Sonnar (Contax T2), softness, or Nikkor/Zeiss clarity.
+    if (filter.softness > 0.04 && filter.smearyCornerStrength > 0.01) {
+      working = _applyPlasticLensOptics(
+        working,
+        filter.softness,
+        filter.smearyCornerStrength,
+      );
+    } else if (filter.smearyCornerStrength > 0.01) {
       working = _applyMjuSmearyOptics(working, filter.smearyCornerStrength);
     } else if (filter.centerWeightedSharpness) {
       working = _applyCenterWeightedOptics(working);
@@ -157,15 +163,20 @@ class ImageProcessor {
     return out;
   }
 
-  /// Olympus µ[mju:]-II 35mm f/2.8 wide-open clamshell MTF profile:
-  /// crisp center sharpness (+12%) paired with field-curvature radial smear
-  /// and reduced local contrast strictly in the outermost 20% corners.
-  static img.Image _applyMjuSmearyOptics(img.Image source, double strength) {
+  /// Single-element 32mm f/10 plastic disposable lens MTF profile (Fujifilm QuickSnap):
+  /// global softness (-20% to -25%) across the whole frame (no center sharpening)
+  /// plus noticeable field-curvature radial smear across the outermost 30% of the frame.
+  static img.Image _applyPlasticLensOptics(
+    img.Image source,
+    double softness,
+    double smearStrength,
+  ) {
     final width = source.width;
     final height = source.height;
     final invHalfW = 2.0 / math.max(1, width);
     final invHalfH = 2.0 / math.max(1, height);
-    final maxRadialStep = math.max(1.5, math.min(width, height) * 0.0045);
+    final baseSoft = (softness * 0.62).clamp(0.18, 0.42);
+    final maxRadialStep = math.max(2.0, math.min(width, height) * 0.0055);
     final out = source.clone();
 
     for (var y = 1; y < height - 1; y++) {
@@ -185,17 +196,90 @@ class ImageProcessor {
         final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
         final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
 
+        // Global plastic lens softness (-20% to -25%)
+        var nr = c.r * (1.0 - baseSoft) + avgR * baseSoft;
+        var ng = c.g * (1.0 - baseSoft) + avgG * baseSoft;
+        var nb = c.b * (1.0 - baseSoft) + avgB * baseSoft;
+
+        // Outermost 30% field-curvature radial smear (r > 0.70 -> distSq > 0.49)
+        if (distSq > 0.48) {
+          final edgeW = ((distSq - 0.48) / 1.52).clamp(0.0, 1.0) * smearStrength;
+          final invLen = 1.0 / math.sqrt(distSq);
+          final step = maxRadialStep * edgeW;
+          final rx = dx * invLen * step;
+          final ry = dy * invLen * step;
+
+          final pIn = source.getPixel(
+            (x - rx).round().clamp(0, width - 1),
+            (y - ry).round().clamp(0, height - 1),
+          );
+          final pOut = source.getPixel(
+            (x + rx).round().clamp(0, width - 1),
+            (y + ry).round().clamp(0, height - 1),
+          );
+
+          final smearR = (nr + pIn.r + pOut.r) / 3.0;
+          final smearG = (ng + pIn.g + pOut.g) / 3.0;
+          final smearB = (nb + pIn.b + pOut.b) / 3.0;
+
+          final mix = (0.58 * edgeW).clamp(0.0, 0.65);
+          nr = nr * (1.0 - mix) + smearR * mix;
+          ng = ng * (1.0 - mix) + smearG * mix;
+          nb = nb * (1.0 - mix) + smearB * mix;
+        }
+
+        out.getPixel(x, y)
+          ..r = nr.clamp(0.0, 255.0).round()
+          ..g = ng.clamp(0.0, 255.0).round()
+          ..b = nb.clamp(0.0, 255.0).round();
+      }
+    }
+    return out;
+  }
+
+  /// Olympus µ[mju:]-II 35mm f/2.8 wide-open clamshell MTF profile:
+  /// crisp center sharpness (+12%) paired with field-curvature radial smear
+  /// and reduced local contrast strictly in the outermost 20% corners.
+  static img.Image _applyMjuSmearyOptics(img.Image source, double strength) {
+    final width = source.width;
+    final height = source.height;
+    final invHalfW = 2.0 / math.max(1, width);
+    final invHalfH = 2.0 / math.max(1, height);
+    final maxRadialStep = math.max(1.5, math.min(width, height) * 0.0045);
+    final out = source.clone();
+
+    final outerStartSq = strength >= 0.95 ? 0.54 : 0.64;
+    final outerSpanSq = 2.0 - outerStartSq;
+
+    for (var y = 1; y < height - 1; y++) {
+      final dy = y * invHalfH - 1.0;
+      final dy2 = dy * dy;
+      for (var x = 1; x < width - 1; x++) {
+        final dx = x * invHalfW - 1.0;
+        final distSq = dx * dx + dy2;
+
+        final c = source.getPixel(x, y);
+        final l = source.getPixel(x - 1, y);
+        final r = source.getPixel(x + 1, y);
+        final t = source.getPixel(x, y - 1);
+        final b = source.getPixel(x, y + 1);
+
+        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
+        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
+        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+
         if (distSq < 0.42) {
-          // Crisp +12% center sharpness
+          // Crisp +10%–12% center sharpness
           final centerW = 1.0 - (distSq / 0.42);
           final sharp = 0.22 * centerW;
           out.getPixel(x, y)
             ..r = (c.r + (c.r - avgR) * sharp).clamp(0.0, 255.0).round()
             ..g = (c.g + (c.g - avgG) * sharp).clamp(0.0, 255.0).round()
             ..b = (c.b + (c.b - avgB) * sharp).clamp(0.0, 255.0).round();
-        } else if (distSq > 0.64) {
-          // Outermost ~20% corners: radial smear blur (5%–10%) + local contrast drop
-          final cornerW = ((distSq - 0.64) / 1.36).clamp(0.0, 1.0) * strength;
+        } else if (distSq > outerStartSq) {
+          // Outermost 20%–25% corners: radial smear blur + local contrast drop
+          final cornerW =
+              ((distSq - outerStartSq) / outerSpanSq).clamp(0.0, 1.0) * strength;
           final invLen = 1.0 / math.sqrt(distSq);
           final step = maxRadialStep * cornerW;
           final rx = dx * invLen * step;
@@ -410,6 +494,9 @@ class ImageProcessor {
     if (blueW > 0) {
       h += hsl.blueHueShiftDeg * blueW;
       s *= 1.0 - (1.0 - hsl.blueSaturationScale) * blueW;
+      if (hsl.blueLuminanceBoost != 0) {
+        l += hsl.blueLuminanceBoost * blueW * (0.35 + 0.65 * s);
+      }
     }
 
     h = ((h % 360.0) + 360.0) % 360.0;
@@ -620,6 +707,12 @@ class ImageProcessor {
             final by = (srcY - shiftY).round().clamp(0, height - 1);
 
             r = opticalSource.getPixel(rx, ry).r.toDouble();
+            if (caStrength > 0.70) {
+              // Uncorrected single-element plastic lens shifts Green subtly too for 3-channel fringing
+              final gx = (srcX + shiftX * 0.35).round().clamp(0, width - 1);
+              final gy = (srcY - shiftY * 0.25).round().clamp(0, height - 1);
+              g = opticalSource.getPixel(gx, gy).g.toDouble();
+            }
             b = opticalSource.getPixel(bx, by).b.toDouble();
           }
         } else {
@@ -700,17 +793,18 @@ class ImageProcessor {
         ng = ng * (1.0 - highlightWeight) + hG * highlightWeight;
         nb = nb * (1.0 - highlightWeight) + hB * highlightWeight;
 
-        // STAGE 4: Optical Vignette, Direct Flash Fall-off (TLA 200 / T2 / Mju-II), & Light Leak
+        // STAGE 4: Optical Vignette, Direct Flash Fall-off (TLA 200 / T2 / Mju-II / QuickSnap), & Light Leak
         if (filter.directFlashStrength > 0.01) {
           final flashStr = filter.directFlashStrength;
           final isOverpowered = flashStr > 0.85;
+          final isDisposableMudFlash = filter.shadowLift >= 0.07;
           // Crisp on-camera center flash sheen + inverse-square background fall-off
           final centerWeight = (1.0 - (distSq / (isOverpowered ? 0.52 : 0.60)))
               .clamp(0.0, 1.0);
           final centerBoost = 1.0 +
               (centerWeight *
                   centerWeight *
-                  (isOverpowered ? 0.24 : 0.16) *
+                  (isOverpowered || isDisposableMudFlash ? 0.24 : 0.16) *
                   flashStr);
           final edgeFalloff =
               ((distSq - (isOverpowered ? 0.16 : 0.22)) / 1.78).clamp(0.0, 1.0);
@@ -723,8 +817,18 @@ class ImageProcessor {
           nr *= flashGain;
           ng *= flashGain;
           nb *= flashGain;
-          // Crisp specular subject highlight pop near center
-          final specThreshold = isOverpowered ? 0.62 : 0.68;
+          // Disposable flash background falls into foggy greenish-black mud instead of pure digital black
+          if (isDisposableMudFlash && edgeFalloff > 0.05) {
+            final mudMix = (edgeFalloff * edgeFalloff * 0.42 * flashStr)
+                .clamp(0.0, 0.45);
+            nr = nr * (1.0 - mudMix) + sR * mudMix;
+            ng = ng * (1.0 - mudMix) + sG * mudMix;
+            nb = nb * (1.0 - mudMix) + sB * mudMix;
+          }
+          // Crisp specular subject highlight pop / flat disposable hotspot near center
+          final specThreshold = isDisposableMudFlash
+              ? 0.52
+              : (isOverpowered ? 0.62 : 0.68);
           if (centerWeight > 0.22 && lum > specThreshold) {
             final spec = (lum - specThreshold) *
                 centerWeight *
@@ -736,18 +840,47 @@ class ImageProcessor {
           }
         }
 
-        if (vignetteStrength > 0.001 && distSq > 0.08) {
-          final t = ((distSq - 0.08) / 1.92).clamp(0.0, 1.0);
-          final smoothFalloff = t * t * (3.0 - 2.0 * t);
-          final factor = 1.0 - (smoothFalloff * vignetteStrength * 0.90);
-          nr *= factor;
-          ng *= factor;
-          nb *= factor;
+        if (vignetteStrength > 0.001) {
+          if (filter.tunnelVignette && distSq > 0.04) {
+            // Lomo LC-A tight tunnel vignette (45%–55% feather, drops corners near black)
+            final t = ((distSq - 0.04) / 1.48).clamp(0.0, 1.0);
+            final smoothFalloff = t * t * (3.0 - 2.0 * t);
+            final factor = (1.0 - (smoothFalloff * vignetteStrength * 1.42))
+                .clamp(0.05, 1.0);
+            nr *= factor;
+            ng *= factor;
+            nb *= factor;
+          } else if (distSq > 0.08) {
+            final t = ((distSq - 0.08) / 1.92).clamp(0.0, 1.0);
+            final smoothFalloff = t * t * (3.0 - 2.0 * t);
+            final factor = 1.0 - (smoothFalloff * vignetteStrength * 0.90);
+            nr *= factor;
+            ng *= factor;
+            nb *= factor;
+          }
         }
 
         if (leakStrength > 0.001) {
           final normX = x / width;
-          if (filter.curvedBarrelLightLeak) {
+          if (filter.verticalDoorLightLeak) {
+            // Lomo LC-A film-door seal leak: fiery vertical #FF2A00–#FF9900 streaks on left/right edges
+            final rightStreak = math.exp(-((normX - 0.91) * (normX - 0.91)) / 0.0038) *
+                (0.70 + 0.30 * math.sin(normY * math.pi * 2.2 + 0.4)) *
+                leakStrength;
+            final leftStreak = math.exp(-((normX - 0.05) * (normX - 0.05)) / 0.0022) *
+                (0.55 + 0.45 * math.cos(normY * math.pi * 1.6 - 0.5)) *
+                leakStrength *
+                0.72;
+            final hotCore =
+                math.exp(-((normX - 0.925) * (normX - 0.925)) / 0.0007) *
+                    leakStrength *
+                    0.55;
+            final totalRed = rightStreak + leftStreak;
+
+            nr += 240.0 * totalRed + 210.0 * hotCore;
+            ng += 68.0 * totalRed + 130.0 * hotCore;
+            nb += 8.0 * totalRed + 18.0 * hotCore;
+          } else if (filter.curvedBarrelLightLeak) {
             // Aging Olympus µ[mju:]-II rubber lens-barrel seal: thin curved orange-white arc on edge
             final ax = normX - 1.16;
             final ay = (normY - 0.50) * 1.15;

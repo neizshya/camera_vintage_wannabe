@@ -112,6 +112,18 @@ class CameraState extends Equatable {
         ...VintagePresets.films,
       ];
     }
+    if (selectedCamera.id == VintagePresets.lomoLca.id) {
+      return const <FilmStock>[
+        ...VintagePresets.lomoLcaFilms,
+        ...VintagePresets.films,
+      ];
+    }
+    if (selectedCamera.id == VintagePresets.fujiQuickSnap.id) {
+      return const <FilmStock>[
+        ...VintagePresets.fujiQuickSnapFilms,
+        ...VintagePresets.films,
+      ];
+    }
     if (selectedCamera.id == VintagePresets.leicaM6.id) {
       return const <FilmStock>[
         ...VintagePresets.leicaM6Films,

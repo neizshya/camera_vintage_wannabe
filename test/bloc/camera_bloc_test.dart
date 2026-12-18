@@ -146,12 +146,12 @@ void main() {
       'selecting a different camera resets selectedLens to its defaultLens and updates zoom',
       build: buildBloc,
       act: (bloc) => bloc.add(
-        const VintageCameraSelected(VintagePresets.lomoLca),
+        const VintageCameraSelected(VintagePresets.polaroid600),
       ),
       expect: () => [
         CameraState.initial().copyWith(
-          selectedCamera: VintagePresets.lomoLca,
-          selectedLens: VintagePresets.lomoLca.defaultLens,
+          selectedCamera: VintagePresets.polaroid600,
+          selectedLens: VintagePresets.polaroid600.defaultLens,
           selectedFilm: VintagePresets.kodakGold200,
           isDateStampEnabled: false,
         ),
@@ -159,7 +159,7 @@ void main() {
       verify: (_) {
         verify(
           () => cameraService.setZoomLevel(
-            VintagePresets.lomoLca.defaultLens.zoomLevel,
+            VintagePresets.polaroid600.defaultLens.zoomLevel,
           ),
         ).called(1);
       },
@@ -466,6 +466,46 @@ void main() {
         expect(
           bloc.state.availableFilms.take(3).toList(),
           VintagePresets.olympusMjuIIFilms,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Lomo LC-A auto-loads Lomo X-Pro 400, disables date stamp, and exposes 3 Lomo presets at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.lomoLca)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.lomoLca,
+          selectedLens: VintagePresets.lomoLca.defaultLens,
+          selectedFilm: VintagePresets.lomoXPro400,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(3).toList(),
+          VintagePresets.lomoLcaFilms,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Fujifilm QuickSnap auto-loads QuickSnap 400, disables date stamp, and exposes 2 QuickSnap presets at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.fujiQuickSnap)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.fujiQuickSnap,
+          selectedLens: VintagePresets.fujiQuickSnap.defaultLens,
+          selectedFilm: VintagePresets.quickSnap400,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.fujiQuickSnapFilms,
         );
       },
     );

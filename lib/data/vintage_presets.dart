@@ -451,45 +451,36 @@ class VintagePresets {
     name: 'Lomo LC-A',
     era: '90s–00s',
     typeLabel: 'Lomography',
-    description: 'Kamera kultus lomografi: vignette pekat & saturasi menyala.',
+    description:
+        'Kamera kultus Rusia Minitar-1 32mm: crushed blacks, tunnel vignette -56%, cross-process vivid, & tanpa date stamp.',
     frameRatio: 3 / 2,
-    baseVignette: 0.42,
-    lightLeakIntensity: 0.22,
+    baseVignette: 0.36,
+    tunnelVignette: true,
+    lightLeakIntensity: 0.0,
     defaultDateStamp: false,
+    // Neutral optical baseline so Lomo X-Pro, Redscale, and Door Leak control exact cross-process color.
     colorMatrix: <double>[
-      1.22,
-      -0.06,
-      0.00,
-      0,
-      -10,
-      -0.02,
-      1.18,
-      -0.04,
-      0,
-      -8,
-      0.00,
-      -0.06,
-      1.18,
-      0,
-      -6,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
         id: 'lomo_minitar_32',
         name: 'Minitar-1 32mm',
         focalLength: '32mm',
-        description: 'Lensa tetap Rusia khas vignette gelap & fringe sudut.',
+        description:
+            'Minitar-1 32mm f/2.8 Rusia: tunnel vignette -56%, barrel +3%, CA pinggir 1.5–2.5px, & sudut radial smear 25%.',
         zoomLevel: 1.1,
+        make: 'LOMO',
         focalLengthMm: 32,
         aperture: 2.8,
-        vignetteBoost: 0.28,
-        chromaticAberration: 0.48,
-        halationBoost: 0.26,
+        vignetteBoost: 0.20,
+        smearyCornerStrength: 1.0,
+        chromaticAberration: 0.62,
+        barrelDistortion: 0.030,
+        halationBoost: 0.06,
       ),
     ],
   );
@@ -500,32 +491,18 @@ class VintagePresets {
     name: 'QuickSnap',
     era: '90s–00s',
     typeLabel: 'Disposable',
-    description: 'Kamera sekali pakai ikonik: tint hijau-hangat & light leak.',
+    description:
+        'Kamera sekali pakai 32mm f/10 plastik: milky green shadow #1D332A, CA berat 2–3.5px, barrel +3.5%, & Disposable Flash.',
     frameRatio: 4 / 3,
-    baseVignette: 0.34,
-    lightLeakIntensity: 0.55,
-    defaultDateStamp: true,
+    baseVignette: 0.20,
+    lightLeakIntensity: 0.14,
+    defaultDateStamp: false,
+    // Neutral optical baseline so QuickSnap 400 and QuickSnap Flash apply exact Fuji greenish cast cleanly.
     colorMatrix: <double>[
-      0.96,
-      0.06,
-      0.00,
-      0,
-      8,
-      0.00,
-      1.09,
-      0.04,
-      0,
-      12,
-      0.00,
-      0.04,
-      0.90,
-      0,
-      8,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
@@ -533,14 +510,17 @@ class VintagePresets {
         name: '32mm f/10 Plastic',
         focalLength: '32mm',
         description:
-            'Lensa plastik lo-fi dengan chromatic aberration & vignette.',
+            'Lensa plastik 1 elemen f/10: soft global -22%, smear 30% tepi, vignette -31%, CA berat, & barrel +3.5%.',
         zoomLevel: 1.1,
+        make: 'Fujifilm',
         focalLengthMm: 32,
         aperture: 10.0,
-        vignetteBoost: 0.22,
-        softness: 0.20,
-        chromaticAberration: 0.58,
-        halationBoost: 0.32,
+        vignetteBoost: 0.11,
+        softness: 0.52,
+        smearyCornerStrength: 0.90,
+        chromaticAberration: 0.88,
+        barrelDistortion: 0.035,
+        halationBoost: 0.06,
       ),
     ],
   );
@@ -1067,6 +1047,180 @@ class VintagePresets {
     mjuSuperia400,
     mjuDirectFlash,
     mjuSealLeak,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2F. PRESET KHUSUS LOMO LC-A (X-Pro 400, Redscale Sunset, & Film Door Leak)
+  // ---------------------------------------------------------------------------
+
+  /// Lomo X-Pro 400 (Classic Cross-Processed Ektachrome in C-41 Look):
+  /// - Crushed blacks 1/255 (~0.004), punchy high whites 253.5/255 (~0.994), steep S-curve (+25%)
+  /// - Warm golden highlights (+350K) + experimental Green/Cyan tint (-8)
+  /// - Emerald/deep-blue shadows #0D2420 (22%), Golden Yellow highlights #FFE89E (20%)
+  /// - High global saturation (+25%) + dramatic dark blue skies (Blue Lum -15%, Sat +20%)
+  /// - Chunky medium-coarse organic grain
+  static const FilmStock lomoXPro400 = FilmStock(
+    id: 'lomo_lca_xpro_400',
+    name: 'Lomo X-Pro 400',
+    iso: 400,
+    era: 'Cross-Process',
+    description:
+        'Cross-Process klasik C-41: crushed blacks, kontras ekstrem +25%, tint hijau-cyan, langit biru pekat, & chunky grain.',
+    accentColorValue: 0xFF059669,
+    grainIntensity: 0.44,
+    shadowLift: 0.004,
+    highlightCeiling: 0.994,
+    shadowTintValue: 0xFF0D2420,
+    highlightTintValue: 0xFFFFE89E,
+    highlightTintStrength: 0.20,
+    contrastStrength: 0.52,
+    halationStrength: 0.12,
+    halationColorValue: 0xFFFFB703,
+    selectiveHsl: SelectiveHslConfig.lomoLca,
+    // High saturation (+25%) + golden warm highlights + cross-process green/cyan shift (-8)
+    colorMatrix: <double>[
+      1.20, -0.08, -0.05, 0, -4,
+      -0.06, 1.24, -0.05, 0, 2,
+      -0.05, -0.05, 1.18, 0, -4,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// Lomo Redscale / Sunset (Experimental Magenta +10 & Golden Glow):
+  /// - Crushed blacks 1.5/255 (~0.006), punchy whites 254/255 (~0.996), steep S-curve (+24%)
+  /// - Warm +450K + strong Magenta shift (+10) for fiery Lomography Redscale/Sunset vibes
+  static const FilmStock lomoRedscale = FilmStock(
+    id: 'lomo_lca_redscale',
+    name: 'Lomo Redscale',
+    iso: 400,
+    era: 'Sunset +10M',
+    description:
+        'Eksperimental Redscale/Sunset: tint magenta +10 & emas sore menyala, bayangan zamrud #0D2420, & kontras tajam.',
+    accentColorValue: 0xFFEF4444,
+    grainIntensity: 0.46,
+    shadowLift: 0.006,
+    highlightCeiling: 0.996,
+    shadowTintValue: 0xFF0D2420,
+    highlightTintValue: 0xFFFFE89E,
+    highlightTintStrength: 0.22,
+    contrastStrength: 0.50,
+    halationStrength: 0.18,
+    halationColorValue: 0xFFFF4D00,
+    selectiveHsl: SelectiveHslConfig.lomoLca,
+    // Warm (+450K) + Magenta (+10) + high global Lomography saturation
+    colorMatrix: <double>[
+      1.28, -0.06, -0.05, 0, 4,
+      -0.05, 1.12, -0.05, 0, -6,
+      -0.04, -0.07, 1.19, 0, 1,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// Lomo Door Leak 800 (Film-Door Seal Light Leak Variant):
+  /// - Punchy Lomo Color Negative 800 + fiery red-to-orange (#FF2A00–#FF9900) vertical door light leaks
+  static const FilmStock lomoDoorLeak = FilmStock(
+    id: 'lomo_lca_door_leak',
+    name: 'Lomo Door Leak',
+    iso: 800,
+    era: 'Red Leak',
+    description:
+        'Lomo 800 dengan kebocoran celah pintu film: garis vertikal merah-oranye menyala (#FF2A00–#FF9900) & chunky grain.',
+    accentColorValue: 0xFFFF5500,
+    grainIntensity: 0.48,
+    shadowLift: 0.005,
+    highlightCeiling: 0.994,
+    shadowTintValue: 0xFF0D2420,
+    highlightTintValue: 0xFFFFE89E,
+    highlightTintStrength: 0.20,
+    contrastStrength: 0.52,
+    halationStrength: 0.16,
+    halationColorValue: 0xFFFF3B00,
+    lightLeakBoost: 0.68,
+    verticalDoorLightLeak: true,
+    selectiveHsl: SelectiveHslConfig.lomoLca,
+    colorMatrix: <double>[
+      1.23, -0.07, -0.05, 0, -2,
+      -0.05, 1.21, -0.05, 0, -1,
+      -0.05, -0.06, 1.17, 0, -4,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> lomoLcaFilms = <FilmStock>[
+    lomoXPro400,
+    lomoRedscale,
+    lomoDoorLeak,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2G. PRESET KHUSUS FUJIFILM QUICKSNAP (QuickSnap 400 & Disposable Flash)
+  // ---------------------------------------------------------------------------
+
+  /// QuickSnap 400 (Fujicolor Superia 400 Disposable Minilab Look):
+  /// - Heavy milky shadow lift 22/255 (~0.086), soft muted highlight ceiling 240/255 (~0.941)
+  /// - Very low S-curve contrast (+3%), strong Green tint (-14), moss-green shadows #1D332A (26%)
+  /// - Faint greenish-cream highlights #F4F7E8 (14%), muted pastel saturation (-12%), heavy grain
+  static const FilmStock quickSnap400 = FilmStock(
+    id: 'fuji_quicksnap_400',
+    name: 'QuickSnap 400',
+    iso: 400,
+    era: 'Fuji Disposable',
+    description:
+        'Emulsi Fujicolor f/10: bayangan hijau milky #1D332A, kontras rendah, pastel pudar, & heavy organic grain.',
+    accentColorValue: 0xFF22C55E,
+    grainIntensity: 0.50,
+    shadowLift: 0.086,
+    highlightCeiling: 0.941,
+    shadowTintValue: 0xFF1D332A,
+    highlightTintValue: 0xFFF4F7E8,
+    highlightTintStrength: 0.14,
+    contrastStrength: 0.04,
+    halationStrength: 0.14,
+    halationColorValue: 0xFFF4F7E8,
+    selectiveHsl: SelectiveHslConfig.fujiQuickSnap,
+    // Strong Fuji Green tint (-14) + slightly warm (+180K) + muted pastel saturation (-12%)
+    colorMatrix: <double>[
+      0.92, 0.05, 0.03, 0, 2,
+      0.04, 1.03, 0.04, 0, 7,
+      0.03, 0.06, 0.87, 0, 1,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// QuickSnap Disposable Flash (1–3m Effective Range Built-In Flash Look):
+  /// - Bright flat/overexposed center flash hotspot washing subject skin pale
+  /// - Background drops quickly into foggy greenish-black mud (#1D332A) with heavy ISO 800 grain
+  static const FilmStock quickSnapFlash = FilmStock(
+    id: 'fuji_quicksnap_flash',
+    name: 'QuickSnap Flash',
+    iso: 800,
+    era: '1–3m Flash',
+    description:
+        'Disposable Flash 1–3m: hotspot terang flat di subjek tengah, latar jatuh jadi kabut hijau gelap, & grain kasar.',
+    accentColorValue: 0xFF84CC16,
+    grainIntensity: 0.54,
+    shadowLift: 0.078,
+    highlightCeiling: 0.945,
+    shadowTintValue: 0xFF1D332A,
+    highlightTintValue: 0xFFF4F7E8,
+    highlightTintStrength: 0.15,
+    contrastStrength: 0.08,
+    halationStrength: 0.18,
+    halationColorValue: 0xFFF4F7E8,
+    directFlashStrength: 0.82,
+    selectiveHsl: SelectiveHslConfig.fujiQuickSnap,
+    // Slightly cooler/flatter washed-out disposable flash cast
+    colorMatrix: <double>[
+      0.93, 0.05, 0.03, 0, 4,
+      0.04, 1.05, 0.04, 0, 8,
+      0.03, 0.06, 0.89, 0, 3,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> fujiQuickSnapFilms = <FilmStock>[
+    quickSnap400,
+    quickSnapFlash,
   ];
 
   // ---------------------------------------------------------------------------

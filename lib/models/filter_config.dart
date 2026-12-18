@@ -10,9 +10,11 @@ class FilterConfig extends Equatable {
   const FilterConfig({
     required this.colorMatrix,
     required this.vignetteIntensity,
+    this.tunnelVignette = false,
     required this.grainIntensity,
     required this.lightLeakIntensity,
     this.curvedBarrelLightLeak = false,
+    this.verticalDoorLightLeak = false,
     required this.scanlineIntensity,
     required this.softness,
     required this.clarityBoost,
@@ -60,11 +62,13 @@ class FilterConfig extends Equatable {
       vignetteIntensity: (camera.baseVignette + lens.vignetteBoost)
           .clamp(0.0, 0.9)
           .toDouble(),
+      tunnelVignette: camera.tunnelVignette,
       grainIntensity: film.grainIntensity.clamp(0.0, 1.0).toDouble(),
       lightLeakIntensity: (camera.lightLeakIntensity + film.lightLeakBoost)
           .clamp(0.0, 1.0)
           .toDouble(),
       curvedBarrelLightLeak: film.curvedBarrelLightLeak,
+      verticalDoorLightLeak: film.verticalDoorLightLeak,
       scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
       clarityBoost: lens.clarityBoost.clamp(0.0, 0.5).toDouble(),
@@ -96,9 +100,11 @@ class FilterConfig extends Equatable {
 
   final List<double> colorMatrix;
   final double vignetteIntensity;
+  final bool tunnelVignette;
   final double grainIntensity;
   final double lightLeakIntensity;
   final bool curvedBarrelLightLeak;
+  final bool verticalDoorLightLeak;
   final double scanlineIntensity;
   final double softness;
   final double clarityBoost;
@@ -152,9 +158,11 @@ class FilterConfig extends Equatable {
   List<Object?> get props => [
         colorMatrix,
         vignetteIntensity,
+        tunnelVignette,
         grainIntensity,
         lightLeakIntensity,
         curvedBarrelLightLeak,
+        verticalDoorLightLeak,
         scanlineIntensity,
         softness,
         clarityBoost,

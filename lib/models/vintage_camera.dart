@@ -14,6 +14,7 @@ class VintageCamera extends Equatable {
     required this.frameRatio,
     required this.availableLenses,
     this.baseVignette = 0.15,
+    this.tunnelVignette = false,
     this.lightLeakIntensity = 0.0,
     this.scanlineIntensity = 0.0,
     this.isCamcorder = false,
@@ -34,6 +35,9 @@ class VintageCamera extends Equatable {
   final double frameRatio;
   final List<CameraLens> availableLenses;
   final double baseVignette;
+
+  /// Tighter vignette feather (45%–55%) starting closer to center for tunnel effect (Lomo LC-A).
+  final bool tunnelVignette;
   final double lightLeakIntensity;
   final double scanlineIntensity;
   final bool isCamcorder;
@@ -62,6 +66,7 @@ class VintageCamera extends Equatable {
         frameRatio,
         availableLenses,
         baseVignette,
+        tunnelVignette,
         lightLeakIntensity,
         scanlineIntensity,
         isCamcorder,

@@ -26,6 +26,7 @@ class FilmStock extends Equatable {
     this.directFlashStrength = 0.0,
     this.lightLeakBoost = 0.0,
     this.curvedBarrelLightLeak = false,
+    this.verticalDoorLightLeak = false,
     this.selectiveHsl,
   });
 
@@ -69,6 +70,9 @@ class FilmStock extends Equatable {
   /// Renders a thin curved orange/white lens-barrel seal arc instead of broad side burn.
   final bool curvedBarrelLightLeak;
 
+  /// Renders fiery red-orange (#FF2A00–#FF9900) vertical film-door light leaks on frame edges (Lomo LC-A).
+  final bool verticalDoorLightLeak;
+
   /// Optional per-hue selective HSL grading (e.g., Leica M6 / EOS 300 / Contax G2 profiles).
   final SelectiveHslConfig? selectiveHsl;
 
@@ -93,6 +97,7 @@ class FilmStock extends Equatable {
         directFlashStrength,
         lightLeakBoost,
         curvedBarrelLightLeak,
+        verticalDoorLightLeak,
         selectiveHsl,
       ];
 }

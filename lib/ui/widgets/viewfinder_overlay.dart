@@ -190,15 +190,18 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                     ),
                   ),
 
-                  // 4. Radial Optical Vignette + optional Contax TLA 200 Direct Flash fall-off
+                  // 4. Radial Optical Vignette + Tunnel Vignette + Direct Flash fall-off
                   if (filter.vignetteIntensity > 0.01 ||
                       filter.directFlashStrength > 0.01)
                     IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: RadialGradient(
-                            radius:
-                                filter.directFlashStrength > 0.01 ? 0.82 : 0.90,
+                            radius: filter.tunnelVignette
+                                ? 0.78
+                                : (filter.directFlashStrength > 0.01
+                                    ? 0.82
+                                    : 0.90),
                             colors: [
                               if (filter.directFlashStrength > 0.01)
                                 Colors.white.withValues(
@@ -208,25 +211,52 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                                 Colors.transparent,
                               Colors.transparent,
                               Colors.black.withValues(
-                                alpha: ((filter.vignetteIntensity * 0.85) +
+                                alpha: ((filter.vignetteIntensity *
+                                            (filter.tunnelVignette
+                                                ? 1.35
+                                                : 0.85)) +
                                         (filter.directFlashStrength * 0.35))
-                                    .clamp(0.0, 0.92),
+                                    .clamp(0.0, 0.94),
                               ),
                             ],
-                            stops: filter.directFlashStrength > 0.01
-                                ? const [0.0, 0.36, 1.0]
-                                : const [0.0, 0.48, 1.0],
+                            stops: filter.tunnelVignette
+                                ? const [0.0, 0.34, 0.94]
+                                : (filter.directFlashStrength > 0.01
+                                    ? const [0.0, 0.36, 1.0]
+                                    : const [0.0, 0.48, 1.0]),
                           ),
                         ),
                       ),
                     ),
 
-                  // 5. Organic Multi-Band 35mm / Super8 / Mju-II Barrel-Seal Light Leak preview
+                  // 5. Organic Multi-Band 35mm / Lomo Door / Mju-II Barrel-Seal Light Leak preview
                   if (filter.lightLeakIntensity > 0.01)
                     IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          gradient: filter.curvedBarrelLightLeak
+                          gradient: filter.verticalDoorLightLeak
+                              ? LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  colors: [
+                                    const Color(0xFFFF2A00).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.40,
+                                    ),
+                                    Colors.transparent,
+                                    Colors.transparent,
+                                    const Color(0xFFFF2A00).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.46,
+                                    ),
+                                    const Color(0xFFFF9900).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.56,
+                                    ),
+                                    const Color(0xFFFF2A00).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.32,
+                                    ),
+                                  ],
+                                  stops: const [0.0, 0.14, 0.78, 0.88, 0.93, 1.0],
+                                )
+                              : (filter.curvedBarrelLightLeak
                               ? RadialGradient(
                                   center: const Alignment(1.32, 0.0),
                                   radius: 0.72,
@@ -258,7 +288,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                                     ),
                                   ],
                                   stops: const [0.64, 0.88, 1.0],
-                                ),
+                                )),
                         ),
                       ),
                     ),
