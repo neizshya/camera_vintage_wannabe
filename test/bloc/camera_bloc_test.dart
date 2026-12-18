@@ -146,20 +146,20 @@ void main() {
       'selecting a different camera resets selectedLens to its defaultLens and updates zoom',
       build: buildBloc,
       act: (bloc) => bloc.add(
-        const VintageCameraSelected(VintagePresets.olympusMjuII),
+        const VintageCameraSelected(VintagePresets.lomoLca),
       ),
       expect: () => [
         CameraState.initial().copyWith(
-          selectedCamera: VintagePresets.olympusMjuII,
-          selectedLens: VintagePresets.olympusMjuII.defaultLens,
+          selectedCamera: VintagePresets.lomoLca,
+          selectedLens: VintagePresets.lomoLca.defaultLens,
           selectedFilm: VintagePresets.kodakGold200,
-          isDateStampEnabled: true,
+          isDateStampEnabled: false,
         ),
       ],
       verify: (_) {
         verify(
           () => cameraService.setZoomLevel(
-            VintagePresets.olympusMjuII.defaultLens.zoomLevel,
+            VintagePresets.lomoLca.defaultLens.zoomLevel,
           ),
         ).called(1);
       },
@@ -426,6 +426,46 @@ void main() {
         expect(
           bloc.state.availableFilms.take(2).toList(),
           VintagePresets.contaxG2Films,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Contax T2 auto-loads T2 Sonnar 400, enables Data Back Quartz, and exposes T2 presets at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.contaxT2)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.contaxT2,
+          selectedLens: VintagePresets.contaxT2.defaultLens,
+          selectedFilm: VintagePresets.t2Sonnar400,
+          isDateStampEnabled: true,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.contaxT2Films,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Olympus mju-II auto-loads Mju-II Superia, enables Quartz Date, and exposes 3 mju-II presets at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.olympusMjuII)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.olympusMjuII,
+          selectedLens: VintagePresets.olympusMjuII.defaultLens,
+          selectedFilm: VintagePresets.mjuSuperia400,
+          isDateStampEnabled: true,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(3).toList(),
+          VintagePresets.olympusMjuIIFilms,
         );
       },
     );

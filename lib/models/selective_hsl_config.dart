@@ -76,6 +76,31 @@ class SelectiveHslConfig extends Equatable {
     vibranceBoost: 0.08,
   );
 
+  /// Contax T2 + Carl Zeiss Sonnar 38mm f/2.8 HSL profile:
+  /// - Rich Zeiss T* color (+5%–10%) without G2's aggressiveness
+  /// - Luminous flattering skin tones (Hue +3°, Sat -3%, Lum +10%)
+  static const SelectiveHslConfig contaxT2 = SelectiveHslConfig(
+    redToOrangeHueShiftDeg: 3.0,
+    orangeSaturationScale: 0.97,
+    orangeLuminanceBoost: 0.10,
+    blueSaturationScale: 1.06,
+    greenSaturationScale: 1.04,
+    vibranceBoost: 0.06,
+  );
+
+  /// Olympus µ[mju:]-II 35mm f/2.8 90s Japanese street film HSL profile:
+  /// - Punchy vivid primaries (+8%–12%: red, yellow, blue) with Fuji Superia cyan-green feel
+  /// - Raw, candid skin tones (Hue +1°, Luminance +6%)
+  static const SelectiveHslConfig olympusMjuII = SelectiveHslConfig(
+    greenHueShiftDeg: 6.0,
+    greenSaturationScale: 1.08,
+    redToOrangeHueShiftDeg: 1.0,
+    orangeLuminanceBoost: 0.06,
+    blueHueShiftDeg: -3.0,
+    blueSaturationScale: 1.12,
+    vibranceBoost: 0.10,
+  );
+
   final double greenHueShiftDeg;
   final double greenSaturationScale;
   final double yellowHueShiftDeg;

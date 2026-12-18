@@ -270,6 +270,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           VintagePresets.canonEos300Films.contains(state.selectedFilm) ||
               VintagePresets.nikonFm2nFilms.contains(state.selectedFilm) ||
               VintagePresets.contaxG2Films.contains(state.selectedFilm) ||
+              VintagePresets.contaxT2Films.contains(state.selectedFilm) ||
+              VintagePresets.olympusMjuIIFilms.contains(state.selectedFilm) ||
               VintagePresets.leicaM6Films.contains(state.selectedFilm);
 
       if (nextCamera.id == VintagePresets.canonEos300.id &&
@@ -281,12 +283,20 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       } else if (nextCamera.id == VintagePresets.contaxG2.id &&
           !VintagePresets.contaxG2Films.contains(state.selectedFilm)) {
         nextFilm = VintagePresets.g2ZeissPop;
+      } else if (nextCamera.id == VintagePresets.contaxT2.id &&
+          !VintagePresets.contaxT2Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.t2Sonnar400;
+      } else if (nextCamera.id == VintagePresets.olympusMjuII.id &&
+          !VintagePresets.olympusMjuIIFilms.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.mjuSuperia400;
       } else if (nextCamera.id == VintagePresets.leicaM6.id &&
           !VintagePresets.leicaM6Films.contains(state.selectedFilm)) {
         nextFilm = VintagePresets.m6Classic;
       } else if (nextCamera.id != VintagePresets.canonEos300.id &&
           nextCamera.id != VintagePresets.nikonFm2n.id &&
           nextCamera.id != VintagePresets.contaxG2.id &&
+          nextCamera.id != VintagePresets.contaxT2.id &&
+          nextCamera.id != VintagePresets.olympusMjuII.id &&
           nextCamera.id != VintagePresets.leicaM6.id &&
           isBodySpecificFilm) {
         nextFilm = VintagePresets.kodakGold200;

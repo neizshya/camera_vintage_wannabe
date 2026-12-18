@@ -100,6 +100,18 @@ class CameraState extends Equatable {
         ...VintagePresets.films,
       ];
     }
+    if (selectedCamera.id == VintagePresets.contaxT2.id) {
+      return const <FilmStock>[
+        ...VintagePresets.contaxT2Films,
+        ...VintagePresets.films,
+      ];
+    }
+    if (selectedCamera.id == VintagePresets.olympusMjuII.id) {
+      return const <FilmStock>[
+        ...VintagePresets.olympusMjuIIFilms,
+        ...VintagePresets.films,
+      ];
+    }
     if (selectedCamera.id == VintagePresets.leicaM6.id) {
       return const <FilmStock>[
         ...VintagePresets.leicaM6Films,

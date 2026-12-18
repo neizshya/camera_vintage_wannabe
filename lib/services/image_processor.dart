@@ -58,8 +58,13 @@ class ImageProcessor {
     working = _cropToAspectRatio(working, filter.portraitAspectRatio);
     working = _resizeIfNeeded(working, _maxLongEdge);
 
-    // Subtle anti-digital-oversharpening lens softness OR Nikkor AI-S micro-contrast clarity.
-    if (filter.softness > 0.04) {
+    // Lens MTF profile: Olympus mju-II sharp center + smeary corners,
+    // center-weighted Sonnar (Contax T2), anti-oversharpening softness, or Nikkor/Zeiss clarity.
+    if (filter.smearyCornerStrength > 0.01) {
+      working = _applyMjuSmearyOptics(working, filter.smearyCornerStrength);
+    } else if (filter.centerWeightedSharpness) {
+      working = _applyCenterWeightedOptics(working);
+    } else if (filter.softness > 0.04) {
       working = _applyMicroSoftness(working, filter.softness);
     } else if (filter.clarityBoost > 0.02) {
       working = _applyMicroClarity(working, filter.clarityBoost);
@@ -84,7 +89,7 @@ class ImageProcessor {
     );
 
     if (filter.showDateStamp) {
-      _drawRetroDateStamp(working, capturedAt);
+      _drawRetroDateStamp(working, capturedAt, filter.dateStampColorValue);
     }
 
     if (filter.hasPolaroidFrame) {
@@ -147,6 +152,130 @@ class ImageProcessor {
           ..r = (c.r + (c.r - avgR) * amount).clamp(0.0, 255.0).round()
           ..g = (c.g + (c.g - avgG) * amount).clamp(0.0, 255.0).round()
           ..b = (c.b + (c.b - avgB) * amount).clamp(0.0, 255.0).round();
+      }
+    }
+    return out;
+  }
+
+  /// Olympus µ[mju:]-II 35mm f/2.8 wide-open clamshell MTF profile:
+  /// crisp center sharpness (+12%) paired with field-curvature radial smear
+  /// and reduced local contrast strictly in the outermost 20% corners.
+  static img.Image _applyMjuSmearyOptics(img.Image source, double strength) {
+    final width = source.width;
+    final height = source.height;
+    final invHalfW = 2.0 / math.max(1, width);
+    final invHalfH = 2.0 / math.max(1, height);
+    final maxRadialStep = math.max(1.5, math.min(width, height) * 0.0045);
+    final out = source.clone();
+
+    for (var y = 1; y < height - 1; y++) {
+      final dy = y * invHalfH - 1.0;
+      final dy2 = dy * dy;
+      for (var x = 1; x < width - 1; x++) {
+        final dx = x * invHalfW - 1.0;
+        final distSq = dx * dx + dy2;
+
+        final c = source.getPixel(x, y);
+        final l = source.getPixel(x - 1, y);
+        final r = source.getPixel(x + 1, y);
+        final t = source.getPixel(x, y - 1);
+        final b = source.getPixel(x, y + 1);
+
+        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
+        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
+        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+
+        if (distSq < 0.42) {
+          // Crisp +12% center sharpness
+          final centerW = 1.0 - (distSq / 0.42);
+          final sharp = 0.22 * centerW;
+          out.getPixel(x, y)
+            ..r = (c.r + (c.r - avgR) * sharp).clamp(0.0, 255.0).round()
+            ..g = (c.g + (c.g - avgG) * sharp).clamp(0.0, 255.0).round()
+            ..b = (c.b + (c.b - avgB) * sharp).clamp(0.0, 255.0).round();
+        } else if (distSq > 0.64) {
+          // Outermost ~20% corners: radial smear blur (5%–10%) + local contrast drop
+          final cornerW = ((distSq - 0.64) / 1.36).clamp(0.0, 1.0) * strength;
+          final invLen = 1.0 / math.sqrt(distSq);
+          final step = maxRadialStep * cornerW;
+          final rx = dx * invLen * step;
+          final ry = dy * invLen * step;
+
+          final pIn = source.getPixel(
+            (x - rx).round().clamp(0, width - 1),
+            (y - ry).round().clamp(0, height - 1),
+          );
+          final pOut = source.getPixel(
+            (x + rx).round().clamp(0, width - 1),
+            (y + ry).round().clamp(0, height - 1),
+          );
+
+          final smearR = (c.r + pIn.r + pOut.r + avgR) * 0.25;
+          final smearG = (c.g + pIn.g + pOut.g + avgG) * 0.25;
+          final smearB = (c.b + pIn.b + pOut.b + avgB) * 0.25;
+
+          final mix = (0.48 * cornerW).clamp(0.0, 0.55);
+          final invMix = 1.0 - mix;
+          // Mild local contrast compression in outer corners
+          final nr = c.r * invMix + smearR * mix;
+          final ng = c.g * invMix + smearG * mix;
+          final nb = c.b * invMix + smearB * mix;
+          final contrastDrop = 1.0 - 0.12 * cornerW;
+
+          out.getPixel(x, y)
+            ..r = (128.0 + (nr - 128.0) * contrastDrop).clamp(0.0, 255.0).round()
+            ..g = (128.0 + (ng - 128.0) * contrastDrop).clamp(0.0, 255.0).round()
+            ..b = (128.0 + (nb - 128.0) * contrastDrop).clamp(0.0, 255.0).round();
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Compact Carl Zeiss Sonnar 38mm f/2.8 MTF profile:
+  /// crisp center sharpness (+8%) with gently softened outer corners (-10%).
+  static img.Image _applyCenterWeightedOptics(img.Image source) {
+    final width = source.width;
+    final height = source.height;
+    final invHalfW = 2.0 / math.max(1, width);
+    final invHalfH = 2.0 / math.max(1, height);
+    final out = source.clone();
+
+    for (var y = 1; y < height - 1; y++) {
+      final dy = y * invHalfH - 1.0;
+      final dy2 = dy * dy;
+      for (var x = 1; x < width - 1; x++) {
+        final dx = x * invHalfW - 1.0;
+        final distSq = dx * dx + dy2;
+
+        final c = source.getPixel(x, y);
+        final l = source.getPixel(x - 1, y);
+        final r = source.getPixel(x + 1, y);
+        final t = source.getPixel(x, y - 1);
+        final b = source.getPixel(x, y + 1);
+
+        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
+        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
+        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+
+        if (distSq < 0.45) {
+          // Center zone: crisp +8% micro-sharpness
+          final centerW = 1.0 - (distSq / 0.45);
+          final sharp = 0.14 * centerW;
+          out.getPixel(x, y)
+            ..r = (c.r + (c.r - avgR) * sharp).clamp(0.0, 255.0).round()
+            ..g = (c.g + (c.g - avgG) * sharp).clamp(0.0, 255.0).round()
+            ..b = (c.b + (c.b - avgB) * sharp).clamp(0.0, 255.0).round();
+        } else if (distSq > 0.55) {
+          // Outer corners: subtle -10% radial corner softness
+          final cornerW = ((distSq - 0.55) / 1.45).clamp(0.0, 1.0);
+          final soft = 0.32 * cornerW;
+          final invSoft = 1.0 - soft;
+          out.getPixel(x, y)
+            ..r = (c.r * invSoft + avgR * soft).round()
+            ..g = (c.g * invSoft + avgG * soft).round()
+            ..b = (c.b * invSoft + avgB * soft).round();
+        }
       }
     }
     return out;
@@ -571,24 +700,39 @@ class ImageProcessor {
         ng = ng * (1.0 - highlightWeight) + hG * highlightWeight;
         nb = nb * (1.0 - highlightWeight) + hB * highlightWeight;
 
-        // STAGE 4: Optical Vignette, Contax TLA 200 Direct Flash Fall-off, & Light Leak
+        // STAGE 4: Optical Vignette, Direct Flash Fall-off (TLA 200 / T2 / Mju-II), & Light Leak
         if (filter.directFlashStrength > 0.01) {
           final flashStr = filter.directFlashStrength;
-          // Crisp on-camera center flash sheen + fast inverse-square background fall-off
-          final centerWeight = (1.0 - (distSq / 0.60)).clamp(0.0, 1.0);
-          final centerBoost = 1.0 + (centerWeight * centerWeight * 0.16 * flashStr);
-          final edgeFalloff = ((distSq - 0.22) / 1.78).clamp(0.0, 1.0);
-          final bgDrop = 1.0 - (edgeFalloff * edgeFalloff * 0.56 * flashStr);
+          final isOverpowered = flashStr > 0.85;
+          // Crisp on-camera center flash sheen + inverse-square background fall-off
+          final centerWeight = (1.0 - (distSq / (isOverpowered ? 0.52 : 0.60)))
+              .clamp(0.0, 1.0);
+          final centerBoost = 1.0 +
+              (centerWeight *
+                  centerWeight *
+                  (isOverpowered ? 0.24 : 0.16) *
+                  flashStr);
+          final edgeFalloff =
+              ((distSq - (isOverpowered ? 0.16 : 0.22)) / 1.78).clamp(0.0, 1.0);
+          final bgDrop = 1.0 -
+              (edgeFalloff *
+                  edgeFalloff *
+                  (isOverpowered ? 0.78 : 0.56) *
+                  flashStr);
           final flashGain = centerBoost * bgDrop;
           nr *= flashGain;
           ng *= flashGain;
           nb *= flashGain;
-          // Subtle crisp specular skin/object highlight pop near center
-          if (centerWeight > 0.25 && lum > 0.68) {
-            final spec = (lum - 0.68) * centerWeight * flashStr * 36.0;
+          // Crisp specular subject highlight pop near center
+          final specThreshold = isOverpowered ? 0.62 : 0.68;
+          if (centerWeight > 0.22 && lum > specThreshold) {
+            final spec = (lum - specThreshold) *
+                centerWeight *
+                flashStr *
+                (isOverpowered ? 48.0 : 36.0);
             nr += spec;
-            ng += spec * 0.98;
-            nb += spec * 0.94;
+            ng += spec * (isOverpowered ? 0.99 : 0.98);
+            nb += spec * (isOverpowered ? 0.97 : 0.94);
           }
         }
 
@@ -603,18 +747,37 @@ class ImageProcessor {
 
         if (leakStrength > 0.001) {
           final normX = x / width;
-          final band1 = ((normX - 0.64) / 0.36).clamp(0.0, 1.0);
-          final verticalWave =
-              0.65 + 0.35 * math.sin(normY * math.pi * 1.4 - 0.4);
-          final leak1 = band1 * band1 * verticalWave * leakStrength;
-          final cornerDist =
-              math.sqrt(normX * normX + (1.0 - normY) * (1.0 - normY));
-          final leak2 = ((0.45 - cornerDist) / 0.45).clamp(0.0, 1.0);
-          final cornerBurn = leak2 * leak2 * leakStrength * 0.45;
+          if (filter.curvedBarrelLightLeak) {
+            // Aging Olympus µ[mju:]-II rubber lens-barrel seal: thin curved orange-white arc on edge
+            final ax = normX - 1.16;
+            final ay = (normY - 0.50) * 1.15;
+            final arcDist = math.sqrt(ax * ax + ay * ay);
+            final ringDelta = (arcDist - 0.36).abs();
+            final thinArc =
+                math.exp(-(ringDelta * ringDelta) / 0.0028) * leakStrength;
+            final softHalo =
+                math.exp(-(ringDelta * ringDelta) / 0.016) * leakStrength * 0.48;
+            final edgeFade = ((normX - 0.52) / 0.48).clamp(0.0, 1.0);
+            final core = thinArc * edgeFade;
+            final glow = softHalo * edgeFade;
 
-          nr += 165.0 * leak1 + 120.0 * cornerBurn;
-          ng += 52.0 * leak1 + 38.0 * cornerBurn;
-          nb += 14.0 * leak1 + 26.0 * cornerBurn;
+            nr += 210.0 * core + 175.0 * glow;
+            ng += 155.0 * core + 72.0 * glow;
+            nb += 96.0 * core + 20.0 * glow;
+          } else {
+            final band1 = ((normX - 0.64) / 0.36).clamp(0.0, 1.0);
+            final verticalWave =
+                0.65 + 0.35 * math.sin(normY * math.pi * 1.4 - 0.4);
+            final leak1 = band1 * band1 * verticalWave * leakStrength;
+            final cornerDist =
+                math.sqrt(normX * normX + (1.0 - normY) * (1.0 - normY));
+            final leak2 = ((0.45 - cornerDist) / 0.45).clamp(0.0, 1.0);
+            final cornerBurn = leak2 * leak2 * leakStrength * 0.45;
+
+            nr += 165.0 * leak1 + 120.0 * cornerBurn;
+            ng += 52.0 * leak1 + 38.0 * cornerBurn;
+            nb += 14.0 * leak1 + 26.0 * cornerBurn;
+          }
         }
 
         // STAGE 5: Monochromatic Organic Film Grain (concentrated in midtones & shadows)
@@ -638,8 +801,12 @@ class ImageProcessor {
     }
   }
 
-  /// STAGE 6: Classic #FF5A1F glowing LED 90s quartz date stamp.
-  static void _drawRetroDateStamp(img.Image image, DateTime capturedAt) {
+  /// STAGE 6: Glowing LED 90s quartz date stamp (#FF5A1F EOS / #FF6B2B Contax T2).
+  static void _drawRetroDateStamp(
+    img.Image image,
+    DateTime capturedAt,
+    int colorValue,
+  ) {
     final year = (capturedAt.year % 100).toString().padLeft(2, '0');
     final month = capturedAt.month.toString().padLeft(2, '0');
     final day = capturedAt.day.toString().padLeft(2, '0');
@@ -654,6 +821,10 @@ class ImageProcessor {
         margin, image.width - (label.length * approxCharWidth) - margin);
     final y = math.max(margin, image.height - approxHeight - margin);
 
+    final mainR = (colorValue >> 16) & 0xFF;
+    final mainG = (colorValue >> 8) & 0xFF;
+    final mainB = colorValue & 0xFF;
+
     for (final offset in const [(-2, 0), (2, 0), (0, -2), (0, 2)]) {
       img.drawString(
         image,
@@ -661,7 +832,11 @@ class ImageProcessor {
         font: font,
         x: x + offset.$1,
         y: y + offset.$2,
-        color: img.ColorRgb8(180, 32, 8),
+        color: img.ColorRgb8(
+          (mainR * 0.72).round(),
+          (mainG * 0.36).round(),
+          (mainB * 0.25).round(),
+        ),
       );
     }
     img.drawString(
@@ -670,7 +845,7 @@ class ImageProcessor {
       font: font,
       x: x,
       y: y,
-      color: img.ColorRgb8(255, 90, 31),
+      color: img.ColorRgb8(mainR, mainG, mainB),
     );
   }
 

@@ -24,6 +24,8 @@ class FilmStock extends Equatable {
     this.halationStrength = 0.14,
     this.halationColorValue = 0xFFFF682C,
     this.directFlashStrength = 0.0,
+    this.lightLeakBoost = 0.0,
+    this.curvedBarrelLightLeak = false,
     this.selectiveHsl,
   });
 
@@ -58,8 +60,14 @@ class FilmStock extends Equatable {
   /// Warm glow color for halation (red-orange for CineStill/color film, white for B&W).
   final int halationColorValue;
 
-  /// On-camera direct flash look (e.g. Contax TLA 200: bright specular center + fast fall-off).
+  /// On-camera direct flash look (e.g. Contax TLA 200 / T2 / Mju-II overpowered flash).
   final double directFlashStrength;
+
+  /// Optional per-preset aging light leak intensity (e.g. brittle Mju-II barrel seal).
+  final double lightLeakBoost;
+
+  /// Renders a thin curved orange/white lens-barrel seal arc instead of broad side burn.
+  final bool curvedBarrelLightLeak;
 
   /// Optional per-hue selective HSL grading (e.g., Leica M6 / EOS 300 / Contax G2 profiles).
   final SelectiveHslConfig? selectiveHsl;
@@ -83,6 +91,8 @@ class FilmStock extends Equatable {
         halationStrength,
         halationColorValue,
         directFlashStrength,
+        lightLeakBoost,
+        curvedBarrelLightLeak,
         selectiveHsl,
       ];
 }

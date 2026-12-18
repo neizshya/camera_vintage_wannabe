@@ -253,5 +253,104 @@ void main() {
         expect(img.decodeImage(out), isNotNull);
       }
     });
+
+    test('Contax T2 Sonnar tone curve, center-weighted optics, quartz stamp, and Direct Flash match spec', () {
+      final sonnarConfig = FilterConfig.fromGear(
+        camera: VintagePresets.contaxT2,
+        lens: VintagePresets.contaxT2.defaultLens, // 38mm f/2.8 Sonnar
+        film: VintagePresets.t2Sonnar400,
+        showDateStamp: VintagePresets.contaxT2.defaultDateStamp,
+      );
+      final flashConfig = FilterConfig.fromGear(
+        camera: VintagePresets.contaxT2,
+        lens: VintagePresets.contaxT2.defaultLens,
+        film: VintagePresets.t2DirectFlash,
+        showDateStamp: VintagePresets.contaxT2.defaultDateStamp,
+      );
+
+      final lut = ImageProcessor.buildToneLut(sonnarConfig);
+      // Black point 6–10 (0–255), Highlight roll-off 244–248 (0–255)
+      expect(lut[0], inInclusiveRange(6.0, 10.0));
+      expect(lut[255], inInclusiveRange(244.0, 248.0));
+      // Vignette -25% to -35%, center-weighted sharpness, sleek #FF6B2B Data Back Quartz
+      expect(sonnarConfig.vignetteIntensity, inInclusiveRange(0.25, 0.35));
+      expect(sonnarConfig.centerWeightedSharpness, isTrue);
+      expect(sonnarConfig.showDateStamp, isTrue);
+      expect(sonnarConfig.dateStampColorValue, 0xFFFF6B2B);
+      expect(sonnarConfig.shadowTintValue, 0xFF1B2220);
+      expect(sonnarConfig.highlightTintValue, 0xFFFFF4DC);
+      expect(flashConfig.directFlashStrength, greaterThan(0.5));
+
+      // Process both T2 Sonnar 400 and T2 Direct Flash cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 360);
+      for (final film in VintagePresets.contaxT2Films) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.contaxT2,
+          lens: VintagePresets.contaxT2.defaultLens,
+          film: film,
+          showDateStamp: true,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        expect(img.decodeImage(out), isNotNull);
+      }
+    });
+
+    test('Olympus mju-II smeary corners, low CA, overpowered flash, barrel seal leak, and Quartz #FF6224 match spec', () {
+      final superiaConfig = FilterConfig.fromGear(
+        camera: VintagePresets.olympusMjuII,
+        lens: VintagePresets.olympusMjuII.defaultLens, // 35mm f/2.8 Olympus
+        film: VintagePresets.mjuSuperia400,
+        showDateStamp: VintagePresets.olympusMjuII.defaultDateStamp,
+      );
+      final flashConfig = FilterConfig.fromGear(
+        camera: VintagePresets.olympusMjuII,
+        lens: VintagePresets.olympusMjuII.defaultLens,
+        film: VintagePresets.mjuDirectFlash,
+        showDateStamp: true,
+      );
+      final leakConfig = FilterConfig.fromGear(
+        camera: VintagePresets.olympusMjuII,
+        lens: VintagePresets.olympusMjuII.defaultLens,
+        film: VintagePresets.mjuSealLeak,
+        showDateStamp: true,
+      );
+
+      final lut = ImageProcessor.buildToneLut(superiaConfig);
+      // Black point 4–8 (0–255), Highlight roll-off 246–250 (0–255)
+      expect(lut[0], inInclusiveRange(4.0, 8.0));
+      expect(lut[255], inInclusiveRange(246.0, 250.0));
+      // Light vignette -10% to -18%, very low CA (<0.3px), smeary outer corners, #FF6224 Quartz
+      expect(superiaConfig.vignetteIntensity, inInclusiveRange(0.10, 0.18));
+      expect(superiaConfig.chromaticAberration, lessThan(0.05));
+      expect(superiaConfig.smearyCornerStrength, greaterThan(0.5));
+      expect(superiaConfig.showDateStamp, isTrue);
+      expect(superiaConfig.dateStampColorValue, 0xFFFF6224);
+      expect(superiaConfig.shadowTintValue, 0xFF162420);
+      expect(superiaConfig.highlightTintValue, 0xFFFFF9EB);
+      expect(flashConfig.directFlashStrength, greaterThan(0.85));
+      expect(leakConfig.lightLeakIntensity, greaterThan(0.4));
+      expect(leakConfig.curvedBarrelLightLeak, isTrue);
+
+      // Process all 3 Olympus mju-II presets cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 360);
+      for (final film in VintagePresets.olympusMjuIIFilms) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.olympusMjuII,
+          lens: VintagePresets.olympusMjuII.defaultLens,
+          film: film,
+          showDateStamp: true,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        expect(img.decodeImage(out), isNotNull);
+      }
+    });
   });
 }

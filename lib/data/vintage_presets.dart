@@ -375,45 +375,34 @@ class VintagePresets {
     name: 'Contax T2',
     era: '1990',
     typeLabel: 'Luxury P&S',
-    description: 'Compact titanium 90an dengan tone hangat & date stamp.',
+    description:
+        'Compact titanium 90an: Sonnar 38mm creamy, kulit hangat glowing, T2 Direct Flash, & Data Back #FF6B2B.',
     frameRatio: 3 / 2,
-    baseVignette: 0.22,
+    baseVignette: 0.18,
     defaultDateStamp: true,
+    dateStampColorValue: 0xFFFF6B2B,
+    // Neutral optical baseline so T2 Sonnar 400 and T2 Direct Flash control exact warm-magenta tone.
     colorMatrix: <double>[
-      1.09,
-      0.03,
-      0.00,
-      0,
-      3,
-      0.01,
-      1.05,
-      0.00,
-      0,
-      0,
-      0.00,
-      0.00,
-      0.94,
-      0,
-      -4,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
         id: 'contax_t2_38_sonnar',
         name: '38mm f/2.8 Sonnar',
         focalLength: '38mm',
-        description: 'Lensa tetap Carl Zeiss Sonnar T* bawaan Contax T2.',
+        description:
+            'Carl Zeiss Sonnar T* 38mm f/2.8: tajam di tengah (+8%), lembut di sudut (-10%), & vignette -29%.',
         zoomLevel: 1.3,
         make: 'Carl Zeiss',
         focalLengthMm: 38,
         aperture: 2.8,
-        vignetteBoost: 0.12,
-        chromaticAberration: 0.16,
-        halationBoost: 0.20,
+        vignetteBoost: 0.11,
+        centerWeightedSharpness: true,
+        chromaticAberration: 0.06,
+        halationBoost: 0.04,
       ),
     ],
   );
@@ -424,44 +413,34 @@ class VintagePresets {
     name: 'Olympus µ-II',
     era: '1997',
     typeLabel: 'Point & Shoot',
-    description: 'Pocket camera legendaris 90an, kontras punchy & date stamp.',
+    description:
+        'Clamshell legendaris µ[mju:]-II 1997: 35mm f/2.8 punchy, sudut smear f/2.8, Direct Flash agresif, & Quartz #FF6224.',
     frameRatio: 3 / 2,
-    baseVignette: 0.26,
+    baseVignette: 0.10,
     defaultDateStamp: true,
+    dateStampColorValue: 0xFFFF6224,
+    // Neutral optical baseline so Mju-II Superia, Direct Flash, and Seal Leak grade cleanly.
     colorMatrix: <double>[
-      1.12,
-      0.03,
-      0.00,
-      0,
-      -6,
-      0.00,
-      1.09,
-      0.00,
-      0,
-      -4,
-      0.00,
-      0.02,
-      1.05,
-      0,
-      -4,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
         id: 'olympus_35_fixed',
-        name: '35mm f/2.8 Fixed',
+        name: '35mm f/2.8 Olympus',
         focalLength: '35mm',
-        description: 'Lensa tetap bawaan µ-II yang tajam & kontras.',
+        description:
+            'Lensa clamshell 35mm f/2.8 multi-coating: tengah tajam +12%, sudut smear 20% terluar, vignette ringan -14%, & CA <0.3px.',
         zoomLevel: 1.2,
+        make: 'Olympus',
         focalLengthMm: 35,
         aperture: 2.8,
-        vignetteBoost: 0.14,
-        chromaticAberration: 0.26,
-        halationBoost: 0.18,
+        vignetteBoost: 0.04,
+        smearyCornerStrength: 0.85,
+        chromaticAberration: 0.02,
+        halationBoost: 0.02,
       ),
     ],
   );
@@ -913,6 +892,181 @@ class VintagePresets {
   static const List<FilmStock> contaxG2Films = <FilmStock>[
     g2ZeissPop,
     g2DirectFlash,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2D. PRESET KHUSUS CONTAX T2 (Sonnar 400 Creamy & T2 Direct Flash)
+  // ---------------------------------------------------------------------------
+
+  /// T2 Sonnar 400 (Intimate Candid / Party / Night Street Look):
+  /// - Soft lifted blacks 8/255 (~0.031), smooth highlight roll-off 246/255 (~0.965)
+  /// - Medium-soft S-curve (+9%), warm +350K + flattering magenta (+8)
+  /// - Shadow tint #1B2220 (10%), Highlight tint Golden Cream #FFF4DC (15%)
+  /// - Glowing skin tones (+3°, -3% sat, +10% lum), golden-white bloom (10%), medium-fine grain
+  static const FilmStock t2Sonnar400 = FilmStock(
+    id: 'contax_t2_sonnar_400',
+    name: 'T2 Sonnar 400',
+    iso: 400,
+    era: 'T2 Candid',
+    description:
+        'Sonnar 38mm creamy: hangat intim + magenta flattering, kulit glowing, shadow #1B2220, & bloom emas-putih.',
+    accentColorValue: 0xFFE8A87C,
+    grainIntensity: 0.26,
+    shadowLift: 0.031,
+    highlightCeiling: 0.965,
+    shadowTintValue: 0xFF1B2220,
+    highlightTintValue: 0xFFFFF4DC,
+    highlightTintStrength: 0.15,
+    contrastStrength: 0.19,
+    halationStrength: 0.10,
+    halationColorValue: 0xFFFFF0D4,
+    selectiveHsl: SelectiveHslConfig.contaxT2,
+    // Warm (+350K) + flattering magenta (+8) + rich (+8%) Zeiss T* color
+    colorMatrix: <double>[
+      1.09, -0.02, 0.00, 0, 4,
+      -0.01, 1.02, -0.01, 0, -1,
+      0.01, -0.02, 0.99, 0, 2,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// T2 Direct Flash (On-Axis Built-In Flash Night / Party Look):
+  /// - Radial brightening (+15%) in center subject + fast radial darkening (-30%) toward edges/bg
+  /// - Smooth highlight roll-off 246/255 protects faces from blowing out under direct flash
+  /// - Medium-fine ISO 800 low-light film grain & warm golden-white flash bloom
+  static const FilmStock t2DirectFlash = FilmStock(
+    id: 'contax_t2_direct_flash',
+    name: 'T2 Direct Flash',
+    iso: 800,
+    era: 'T2 Flash',
+    description:
+        'Flash Bawaan T2: sorotan terang +15% di tengah subjek, latar belakang gelap cepat -30%, & kilau kulit creamy.',
+    accentColorValue: 0xFFFF6B2B,
+    grainIntensity: 0.32,
+    shadowLift: 0.027,
+    highlightCeiling: 0.965,
+    shadowTintValue: 0xFF1B2220,
+    highlightTintValue: 0xFFFFF4DC,
+    highlightTintStrength: 0.17,
+    contrastStrength: 0.28,
+    halationStrength: 0.14,
+    halationColorValue: 0xFFFFF0D4,
+    directFlashStrength: 0.72,
+    selectiveHsl: SelectiveHslConfig.contaxT2,
+    colorMatrix: <double>[
+      1.10, -0.02, 0.00, 0, 3,
+      -0.01, 1.03, -0.01, 0, -2,
+      0.01, -0.02, 1.00, 0, 1,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> contaxT2Films = <FilmStock>[
+    t2Sonnar400,
+    t2DirectFlash,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2E. PRESET KHUSUS OLYMPUS µ[mju:]-II (Superia 400, Overpowered Flash, Seal Leak)
+  // ---------------------------------------------------------------------------
+
+  /// Mju-II Superia 400 (1997 Japanese Street Point & Shoot Look):
+  /// - Deep punchy blacks 6/255 (~0.0235), crisp flash-safe highlight roll-off 248/255 (~0.9725)
+  /// - Aggressive punchy S-curve (+16%), warm-neutral +220K + subtle Fuji green/cyan tint (-3)
+  /// - Shadow tint #162420 (12%), Highlight tint #FFF9EB (11%), saturation +10%, crispy medium grain
+  static const FilmStock mjuSuperia400 = FilmStock(
+    id: 'olympus_mju_superia_400',
+    name: 'Mju-II Superia',
+    iso: 400,
+    era: 'Mju-II Street',
+    description:
+        'Street Jepang 1997: kontras S-curve punchy +16%, rona Fuji hijau-cyan tipis, shadow #162420, & crispy grain.',
+    accentColorValue: 0xFF10B981,
+    grainIntensity: 0.34,
+    shadowLift: 0.0235,
+    highlightCeiling: 0.9725,
+    shadowTintValue: 0xFF162420,
+    highlightTintValue: 0xFFFFF9EB,
+    highlightTintStrength: 0.11,
+    contrastStrength: 0.34,
+    halationStrength: 0.05,
+    halationColorValue: 0xFFFFF9EB,
+    selectiveHsl: SelectiveHslConfig.olympusMjuII,
+    // Warm-neutral (+220K) + slight Fuji green/cyan tint (-3) + vivid primary saturation (+10%)
+    colorMatrix: <double>[
+      1.09, -0.04, -0.02, 0, 2,
+      -0.02, 1.10, -0.02, 0, 2,
+      -0.02, -0.03, 1.06, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// Mju-II Overpowered Direct Flash (Signature Flash-Happy 1997 Compact Look):
+  /// - Aggressive on-axis center specular flash punch + extreme fall-off dropping background to black
+  /// - Steep highlight roll-off (247/255) holds close flash bursts without digital clipping
+  /// - Raw, crisp close-flash skin tones + ISO 800 crispy medium grain
+  static const FilmStock mjuDirectFlash = FilmStock(
+    id: 'olympus_mju_direct_flash',
+    name: 'Mju-II Flash',
+    iso: 800,
+    era: 'Overpowered',
+    description:
+        'Direct Flash agresif µ[mju:]-II: subjek tengah terang tajam, latar jatuh ke hitam pekat, & grain ISO 800.',
+    accentColorValue: 0xFFFF6224,
+    grainIntensity: 0.38,
+    shadowLift: 0.020,
+    highlightCeiling: 0.969,
+    shadowTintValue: 0xFF121C19,
+    highlightTintValue: 0xFFFFFBF0,
+    highlightTintStrength: 0.12,
+    contrastStrength: 0.42,
+    halationStrength: 0.08,
+    halationColorValue: 0xFFFFF9EB,
+    directFlashStrength: 0.96,
+    selectiveHsl: SelectiveHslConfig.olympusMjuII,
+    // Crisp flash-neutral punchy primaries + slightly rawer close-flash skin contrast
+    colorMatrix: <double>[
+      1.11, -0.04, -0.02, 0, 1,
+      -0.02, 1.11, -0.02, 0, 1,
+      -0.02, -0.03, 1.08, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// Mju-II Barrel Seal Leak (Aging 1997 Rubber Light-Seal Variant):
+  /// - Same punchy Mju-II 35mm street chemistry + authentic thin orange-white curved barrel light leak arc
+  static const FilmStock mjuSealLeak = FilmStock(
+    id: 'olympus_mju_seal_leak',
+    name: 'Mju-II Leak',
+    iso: 400,
+    era: 'Barrel Seal',
+    description:
+        'Efek karet seal laras µ[mju:]-II tua: kebocoran cahaya lengkung oranye-putih tipis di tepi bingkai.',
+    accentColorValue: 0xFFFB923C,
+    grainIntensity: 0.36,
+    shadowLift: 0.024,
+    highlightCeiling: 0.972,
+    shadowTintValue: 0xFF162420,
+    highlightTintValue: 0xFFFFF9EB,
+    highlightTintStrength: 0.12,
+    contrastStrength: 0.34,
+    halationStrength: 0.06,
+    halationColorValue: 0xFFFFE4C4,
+    lightLeakBoost: 0.56,
+    curvedBarrelLightLeak: true,
+    selectiveHsl: SelectiveHslConfig.olympusMjuII,
+    colorMatrix: <double>[
+      1.09, -0.04, -0.02, 0, 2,
+      -0.02, 1.10, -0.02, 0, 2,
+      -0.02, -0.03, 1.06, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> olympusMjuIIFilms = <FilmStock>[
+    mjuSuperia400,
+    mjuDirectFlash,
+    mjuSealLeak,
   ];
 
   // ---------------------------------------------------------------------------

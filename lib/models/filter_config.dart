@@ -12,9 +12,12 @@ class FilterConfig extends Equatable {
     required this.vignetteIntensity,
     required this.grainIntensity,
     required this.lightLeakIntensity,
+    this.curvedBarrelLightLeak = false,
     required this.scanlineIntensity,
     required this.softness,
     required this.clarityBoost,
+    required this.centerWeightedSharpness,
+    this.smearyCornerStrength = 0.0,
     required this.chromaticAberration,
     required this.sicFlareStrength,
     required this.barrelDistortion,
@@ -32,6 +35,7 @@ class FilterConfig extends Equatable {
     required this.zoomLevel,
     required this.hasPolaroidFrame,
     required this.showDateStamp,
+    this.dateStampColorValue = 0xFFFF5A1F,
   });
 
   factory FilterConfig.fromGear({
@@ -57,14 +61,16 @@ class FilterConfig extends Equatable {
           .clamp(0.0, 0.9)
           .toDouble(),
       grainIntensity: film.grainIntensity.clamp(0.0, 1.0).toDouble(),
-      lightLeakIntensity: camera.lightLeakIntensity.clamp(0.0, 1.0).toDouble(),
+      lightLeakIntensity: (camera.lightLeakIntensity + film.lightLeakBoost)
+          .clamp(0.0, 1.0)
+          .toDouble(),
+      curvedBarrelLightLeak: film.curvedBarrelLightLeak,
       scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
       clarityBoost: lens.clarityBoost.clamp(0.0, 0.5).toDouble(),
-      chromaticAberration:
-          (lens.chromaticAberration + (camera.hasFixedLens ? 0.14 : 0.0))
-              .clamp(0.0, 1.0)
-              .toDouble(),
+      centerWeightedSharpness: lens.centerWeightedSharpness,
+      smearyCornerStrength: lens.smearyCornerStrength.clamp(0.0, 1.0).toDouble(),
+      chromaticAberration: lens.chromaticAberration.clamp(0.0, 1.0).toDouble(),
       sicFlareStrength: lens.sicFlareStrength.clamp(0.0, 1.0).toDouble(),
       barrelDistortion: lens.barrelDistortion.clamp(0.0, 0.06).toDouble(),
       shadowLift:
@@ -84,6 +90,7 @@ class FilterConfig extends Equatable {
       zoomLevel: lens.zoomLevel.clamp(1.0, 4.0).toDouble(),
       hasPolaroidFrame: camera.hasPolaroidFrame,
       showDateStamp: showDateStamp,
+      dateStampColorValue: camera.dateStampColorValue,
     );
   }
 
@@ -91,9 +98,12 @@ class FilterConfig extends Equatable {
   final double vignetteIntensity;
   final double grainIntensity;
   final double lightLeakIntensity;
+  final bool curvedBarrelLightLeak;
   final double scanlineIntensity;
   final double softness;
   final double clarityBoost;
+  final bool centerWeightedSharpness;
+  final double smearyCornerStrength;
   final double chromaticAberration;
   final double sicFlareStrength;
   final double barrelDistortion;
@@ -111,6 +121,7 @@ class FilterConfig extends Equatable {
   final double zoomLevel;
   final bool hasPolaroidFrame;
   final bool showDateStamp;
+  final int dateStampColorValue;
 
   /// Composes two 4x5 Flutter color matrices (applies [b] first, then [a]).
   static List<double> multiplyColorMatrices(List<double> a, List<double> b) {
@@ -143,9 +154,12 @@ class FilterConfig extends Equatable {
         vignetteIntensity,
         grainIntensity,
         lightLeakIntensity,
+        curvedBarrelLightLeak,
         scanlineIntensity,
         softness,
         clarityBoost,
+        centerWeightedSharpness,
+        smearyCornerStrength,
         chromaticAberration,
         sicFlareStrength,
         barrelDistortion,
@@ -163,5 +177,6 @@ class FilterConfig extends Equatable {
         zoomLevel,
         hasPolaroidFrame,
         showDateStamp,
+        dateStampColorValue,
       ];
 }

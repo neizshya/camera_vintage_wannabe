@@ -19,6 +19,7 @@ class VintageCamera extends Equatable {
     this.isCamcorder = false,
     this.hasPolaroidFrame = false,
     this.defaultDateStamp = false,
+    this.dateStampColorValue = 0xFFFF5A1F,
     this.colorMatrix = CameraLens.identityColorMatrix,
   });
 
@@ -38,6 +39,9 @@ class VintageCamera extends Equatable {
   final bool isCamcorder;
   final bool hasPolaroidFrame;
   final bool defaultDateStamp;
+
+  /// LED quartz date stamp color (e.g. #FF5A1F for EOS 300, #FF6B2B for Contax T2 Data Back).
+  final int dateStampColorValue;
   final List<double> colorMatrix;
 
   /// Portrait viewfinder aspect ratio (width / height).
@@ -63,6 +67,7 @@ class VintageCamera extends Equatable {
         isCamcorder,
         hasPolaroidFrame,
         defaultDateStamp,
+        dateStampColorValue,
         colorMatrix,
       ];
 }

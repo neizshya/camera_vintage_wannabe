@@ -14,6 +14,8 @@ class CameraLens extends Equatable {
     this.vignetteBoost = 0.0,
     this.softness = 0.0,
     this.clarityBoost = 0.0,
+    this.centerWeightedSharpness = false,
+    this.smearyCornerStrength = 0.0,
     this.chromaticAberration = 0.0,
     this.halationBoost = 0.0,
     this.sicFlareStrength = 0.0,
@@ -42,6 +44,13 @@ class CameraLens extends Equatable {
   /// Local micro-contrast / clarity boost (e.g. +10% for Nikkor AI-S glass optics).
   final double clarityBoost;
 
+  /// Sharp center (+8%) with gently softened outer corners (-10%), e.g. Contax T2 Sonnar 38mm.
+  final bool centerWeightedSharpness;
+
+  /// Sharp center (+12%) with field-curvature smeary corners & contrast drop in outermost 20%
+  /// (e.g. Olympus µ[mju:]-II 35mm f/2.8 wide-open).
+  final double smearyCornerStrength;
+
   /// Subtle radial RGB fringing near frame corners (0.0–1.0).
   final double chromaticAberration;
 
@@ -68,6 +77,8 @@ class CameraLens extends Equatable {
         vignetteBoost,
         softness,
         clarityBoost,
+        centerWeightedSharpness,
+        smearyCornerStrength,
         chromaticAberration,
         halationBoost,
         sicFlareStrength,

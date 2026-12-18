@@ -221,25 +221,44 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
-                  // 5. Organic Multi-Band 35mm / Super8 Light Leak preview
+                  // 5. Organic Multi-Band 35mm / Super8 / Mju-II Barrel-Seal Light Leak preview
                   if (filter.lightLeakIntensity > 0.01)
                     IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [
-                              Colors.transparent,
-                              const Color(0xFFFF5A1F).withValues(
-                                alpha: filter.lightLeakIntensity * 0.36,
-                              ),
-                              const Color(0xFFFFA834).withValues(
-                                alpha: filter.lightLeakIntensity * 0.48,
-                              ),
-                            ],
-                            stops: const [0.64, 0.88, 1.0],
-                          ),
+                          gradient: filter.curvedBarrelLightLeak
+                              ? RadialGradient(
+                                  center: const Alignment(1.32, 0.0),
+                                  radius: 0.72,
+                                  colors: [
+                                    Colors.transparent,
+                                    const Color(0xFFFF6224).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.30,
+                                    ),
+                                    const Color(0xFFFFE7B8).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.56,
+                                    ),
+                                    const Color(0xFFFF6224).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.28,
+                                    ),
+                                    Colors.transparent,
+                                  ],
+                                  stops: const [0.34, 0.50, 0.58, 0.68, 0.86],
+                                )
+                              : LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  colors: [
+                                    Colors.transparent,
+                                    const Color(0xFFFF5A1F).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.36,
+                                    ),
+                                    const Color(0xFFFFA834).withValues(
+                                      alpha: filter.lightLeakIntensity * 0.48,
+                                    ),
+                                  ],
+                                  stops: const [0.64, 0.88, 1.0],
+                                ),
                         ),
                       ),
                     ),
@@ -601,6 +620,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     final yy = (now.year % 100).toString().padLeft(2, '0');
     final mm = now.month.toString().padLeft(2, '0');
     final dd = now.day.toString().padLeft(2, '0');
+    final stampColor = Color(widget.filter.dateStampColorValue);
 
     return Positioned(
       right: 14,
@@ -608,15 +628,15 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
       child: IgnorePointer(
         child: Text(
           "'$yy $mm $dd",
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'Courier',
-            fontSize: 14.5,
+            fontSize: 13.5,
             fontWeight: FontWeight.w700,
-            letterSpacing: 1.6,
-            color: Color(0xFFFF5A1F),
+            letterSpacing: 1.5,
+            color: stampColor,
             shadows: [
               Shadow(
-                color: Color(0xEEFF3D00),
+                color: stampColor.withValues(alpha: 0.85),
                 blurRadius: 8,
               ),
             ],
