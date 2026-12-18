@@ -18,123 +18,93 @@ class VintagePresets {
     name: 'Canon EOS 300',
     era: '1999',
     typeLabel: 'SLR 35mm',
-    description: 'SLR 35mm sejuta umat akhir 90an dengan tone bersih & hangat.',
+    description:
+        'SLR 35mm ikonik 1999 dengan lensa kit EF 28-90mm, shadow teal tipis, & rona keemasan era 2000-an.',
     frameRatio: 3 / 2,
-    baseVignette: 0.16,
+    baseVignette: 0.13,
     defaultDateStamp: false,
+    // Neutral optical body baseline so each EOS 300 film preset controls exact WB & tint.
     colorMatrix: <double>[
-      1.05,
-      0.01,
-      0.00,
-      0,
-      2,
-      0.00,
-      1.02,
-      0.00,
-      0,
-      1,
-      0.00,
-      0.00,
-      0.96,
-      0,
-      -2,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
+      CameraLens(
+        id: 'canon_ef_28_90_wide',
+        name: 'EF 28-90mm (28mm)',
+        focalLength: '28mm',
+        description:
+            'Lensa kit plastik legendaris EOS 300: wide 28mm, barrel distortion +1.6%, CA sudut halus, & vignette -22%.',
+        zoomLevel: 1.0,
+        make: 'Canon',
+        focalLengthMm: 28,
+        aperture: 4.0,
+        vignetteBoost: 0.09,
+        softness: 0.24,
+        chromaticAberration: 0.22,
+        halationBoost: 0.04,
+        barrelDistortion: 0.016,
+      ),
+      CameraLens(
+        id: 'canon_ef_28_90_mid',
+        name: 'EF 28-90mm (50mm)',
+        focalLength: '50mm',
+        description:
+            'Focal standar lensa kit EF 28-90mm f/4.5 dengan softness analog -12% & vignette -19%.',
+        zoomLevel: 1.45,
+        make: 'Canon',
+        focalLengthMm: 50,
+        aperture: 4.5,
+        vignetteBoost: 0.06,
+        softness: 0.20,
+        chromaticAberration: 0.15,
+        halationBoost: 0.04,
+        barrelDistortion: 0.006,
+      ),
+      CameraLens(
+        id: 'canon_ef_28_90_tele',
+        name: 'EF 28-90mm (90mm)',
+        focalLength: '90mm',
+        description:
+            'Ujung tele f/5.6 lensa kit EF 28-90mm untuk portrait lembut khas 2000-an.',
+        zoomLevel: 2.1,
+        make: 'Canon',
+        focalLengthMm: 90,
+        aperture: 5.6,
+        vignetteBoost: 0.05,
+        softness: 0.26,
+        chromaticAberration: 0.14,
+        halationBoost: 0.05,
+      ),
       CameraLens(
         id: 'canon_ef_50',
         name: 'EF 50mm f/1.4',
         focalLength: '50mm',
         description:
-            'Standar klasik tajam dengan glow lembut khas coating 90an.',
+            'Prime standar klasik lebih tajam dengan glow lembut khas coating 90an.',
         zoomLevel: 1.5,
+        make: 'Canon',
         focalLengthMm: 50,
         aperture: 1.4,
-        vignetteBoost: 0.08,
-        chromaticAberration: 0.12,
-        halationBoost: 0.12,
-        colorMatrix: <double>[
-          1.05,
-          0.00,
-          0.00,
-          0,
-          0,
-          0.00,
-          1.03,
-          0.00,
-          0,
-          0,
-          0.00,
-          0.00,
-          0.99,
-          0,
-          -2,
-          0.00,
-          0.00,
-          0.00,
-          1,
-          0,
-        ],
-      ),
-      CameraLens(
-        id: 'canon_ef_24',
-        name: 'EF 24mm f/2.8',
-        focalLength: '24mm',
-        description: 'Ultra-wide untuk arsitektur & jalanan era 90an.',
-        zoomLevel: 1.0,
-        focalLengthMm: 24,
-        aperture: 2.8,
-        vignetteBoost: 0.20,
-        chromaticAberration: 0.25,
-      ),
-      CameraLens(
-        id: 'canon_ef_35',
-        name: 'EF 35mm f/2',
-        focalLength: '35mm',
-        description: 'Focal dokumenter serba bisa untuk daily snap.',
-        zoomLevel: 1.25,
-        focalLengthMm: 35,
-        aperture: 2.0,
-        vignetteBoost: 0.12,
-        chromaticAberration: 0.15,
+        vignetteBoost: 0.04,
+        softness: 0.14,
+        chromaticAberration: 0.10,
+        halationBoost: 0.08,
       ),
       CameraLens(
         id: 'canon_ef_85',
         name: 'EF 85mm f/1.8',
         focalLength: '85mm',
         description: 'Portrait tele dengan highlight halus & hangat.',
-        zoomLevel: 2.1,
+        zoomLevel: 2.0,
+        make: 'Canon',
         focalLengthMm: 85,
         aperture: 1.8,
-        vignetteBoost: 0.10,
-        softness: 0.14,
-        halationBoost: 0.18,
-        colorMatrix: <double>[
-          1.04,
-          0.03,
-          0.00,
-          0,
-          5,
-          0.00,
-          1.01,
-          0.00,
-          0,
-          2,
-          0.00,
-          0.00,
-          0.95,
-          0,
-          0,
-          0.00,
-          0.00,
-          0.00,
-          1,
-          0,
-        ],
+        vignetteBoost: 0.03,
+        softness: 0.16,
+        halationBoost: 0.10,
       ),
     ],
   );
@@ -145,100 +115,78 @@ class VintagePresets {
     name: 'Nikon FM2n',
     era: '1990s',
     typeLabel: 'Mech SLR',
-    description: 'SLR mekanis legendaris dengan karakter warna crisp & tegas.',
+    description:
+        'SLR mekanis profesional: kontras tegas, kaca murni Nikkor AI-S clarity +10%, tanpa date stamp.',
     frameRatio: 3 / 2,
-    baseVignette: 0.18,
+    baseVignette: 0.16,
     defaultDateStamp: false,
+    // Neutral pure-glass baseline so FM2n Color & FM2n B&W Y48 apply exact SIC grading cleanly.
     colorMatrix: <double>[
-      1.07,
-      -0.01,
-      0.00,
-      0,
-      -4,
-      0.00,
-      1.06,
-      0.00,
-      0,
-      -2,
-      0.00,
-      0.01,
-      1.06,
-      0,
-      -2,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
+        id: 'nikkor_50_14_ais',
+        name: 'Nikkor 50mm f/1.4 AI-S',
+        focalLength: '50mm',
+        description:
+            'Lensa standar legendaris FM2n: vignette alami -26%, clarity +10%, CA minimal, & SIC flare.',
+        zoomLevel: 1.5,
+        make: 'Nikon',
+        focalLengthMm: 50,
+        aperture: 1.4,
+        vignetteBoost: 0.10,
+        clarityBoost: 0.14,
+        chromaticAberration: 0.02,
+        sicFlareStrength: 0.35,
+      ),
+      CameraLens(
         id: 'nikkor_35_14',
-        name: 'Nikkor 35mm f/1.4',
+        name: 'Nikkor 35mm f/1.4 AI-S',
         focalLength: '35mm',
-        description: 'Klasik AI-S dengan kontras tajam khas optik Nikkor.',
+        description:
+            'Klasik street AI-S dengan micro-contrast tajam, vignette -25%, & flare coating SIC.',
         zoomLevel: 1.25,
+        make: 'Nikon',
         focalLengthMm: 35,
         aperture: 1.4,
-        vignetteBoost: 0.12,
-        chromaticAberration: 0.16,
-        halationBoost: 0.10,
+        vignetteBoost: 0.09,
+        clarityBoost: 0.14,
+        chromaticAberration: 0.02,
+        sicFlareStrength: 0.32,
       ),
       CameraLens(
         id: 'nikkor_28_28',
-        name: 'Nikkor 28mm f/2.8',
+        name: 'Nikkor 28mm f/2.8 AI-S',
         focalLength: '28mm',
-        description: 'Lensa wide legendaris untuk street & landscape.',
+        description:
+            'Lensa wide CRC legendaris dengan ketajaman ujung-ke-ujung & vignette -24%.',
         zoomLevel: 1.0,
+        make: 'Nikon',
         focalLengthMm: 28,
         aperture: 2.8,
-        vignetteBoost: 0.16,
-        chromaticAberration: 0.22,
-      ),
-      CameraLens(
-        id: 'nikkor_50_12',
-        name: 'Nikkor 50mm f/1.2',
-        focalLength: '50mm',
-        description: 'Highlight glow dreamy & shadow dalam untuk low-light.',
-        zoomLevel: 1.55,
-        focalLengthMm: 50,
-        aperture: 1.2,
-        vignetteBoost: 0.14,
-        softness: 0.12,
-        halationBoost: 0.26,
+        vignetteBoost: 0.08,
+        clarityBoost: 0.16,
+        chromaticAberration: 0.02,
+        sicFlareStrength: 0.25,
       ),
       CameraLens(
         id: 'nikkor_105_25',
-        name: 'Nikkor 105mm f/2.5',
+        name: 'Nikkor 105mm f/2.5 AI-S',
         focalLength: '105mm',
-        description: 'Tele portrait ikonik dengan karakter warna hangat.',
-        zoomLevel: 2.4,
+        description:
+            'Tele portrait jurnalis ikonik dengan separasi tajam & vignette alami -22%.',
+        zoomLevel: 2.3,
+        make: 'Nikon',
         focalLengthMm: 105,
         aperture: 2.5,
-        vignetteBoost: 0.10,
-        halationBoost: 0.14,
-        colorMatrix: <double>[
-          1.05,
-          0.02,
-          0.00,
-          0,
-          4,
-          0.00,
-          1.01,
-          0.00,
-          0,
-          1,
-          0.00,
-          0.00,
-          0.94,
-          0,
-          -1,
-          0.00,
-          0.00,
-          0.00,
-          1,
-          0,
-        ],
+        vignetteBoost: 0.06,
+        clarityBoost: 0.12,
+        chromaticAberration: 0.01,
+        sicFlareStrength: 0.28,
       ),
     ],
   );
@@ -249,103 +197,74 @@ class VintagePresets {
     name: 'Contax G2',
     era: '1996',
     typeLabel: 'Rangefinder',
-    description: 'Rangefinder titanium dengan micro-contrast tajam khas Zeiss.',
+    description:
+        'Rangefinder titanium dengan efek Zeiss T* 3D Pop, ketajaman tinggi, CA nol, & mode TLA 200 Flash.',
     frameRatio: 3 / 2,
     baseVignette: 0.18,
     defaultDateStamp: false,
+    // Pure neutral optical baseline so G2 Zeiss T* and G2 TLA 200 Flash grade cleanly.
     colorMatrix: <double>[
-      1.10,
-      -0.01,
-      -0.02,
-      0,
-      -5,
-      0.00,
-      1.08,
-      0.00,
-      0,
-      -4,
-      -0.01,
-      0.00,
-      1.08,
-      0,
-      -3,
-      0.00,
-      0.00,
-      0.00,
-      1,
-      0,
+      1.00, 0.00, 0.00, 0, 0,
+      0.00, 1.00, 0.00, 0, 0,
+      0.00, 0.00, 1.00, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
     ],
     availableLenses: <CameraLens>[
       CameraLens(
         id: 'zeiss_45_planar',
         name: '45mm Planar',
         focalLength: '45mm',
-        description: 'Lensa legendaris Zeiss dengan ketajaman & warna netral.',
+        description:
+            'Planar 45mm f/2 T* legendaris: edge-to-edge sharpness, Zeiss 3D Pop clarity +20%, CA 0px, vignette -26%.',
         zoomLevel: 1.4,
         make: 'Carl Zeiss',
         focalLengthMm: 45,
         aperture: 2.0,
-        vignetteBoost: 0.10,
-        chromaticAberration: 0.08,
-        halationBoost: 0.10,
-      ),
-      CameraLens(
-        id: 'zeiss_21_biogon',
-        name: '21mm Biogon',
-        focalLength: '21mm',
-        description: 'Super-wide dramatis dengan vignette klasik rangefinder.',
-        zoomLevel: 1.0,
-        make: 'Carl Zeiss',
-        focalLengthMm: 21,
-        aperture: 2.8,
-        vignetteBoost: 0.24,
-        chromaticAberration: 0.20,
+        vignetteBoost: 0.08,
+        clarityBoost: 0.24,
+        chromaticAberration: 0.0,
       ),
       CameraLens(
         id: 'zeiss_28_biogon',
         name: '28mm Biogon',
         focalLength: '28mm',
-        description: 'Sudut lebar jernih dengan kontras crisp khas G-Mount.',
+        description:
+            'Biogon 28mm f/2.8 T* wide rangefinder dengan vignette sudut kuat -34%, CA 0px, & clarity tinggi.',
         zoomLevel: 1.15,
         make: 'Carl Zeiss',
         focalLengthMm: 28,
         aperture: 2.8,
         vignetteBoost: 0.16,
-        chromaticAberration: 0.14,
+        clarityBoost: 0.22,
+        chromaticAberration: 0.0,
+      ),
+      CameraLens(
+        id: 'zeiss_21_biogon',
+        name: '21mm Biogon',
+        focalLength: '21mm',
+        description:
+            'Super-wide Biogon 21mm f/2.8 T* dramatis dengan falloff sudut -35% & koreksi distorsi presisi.',
+        zoomLevel: 1.0,
+        make: 'Carl Zeiss',
+        focalLengthMm: 21,
+        aperture: 2.8,
+        vignetteBoost: 0.17,
+        clarityBoost: 0.20,
+        chromaticAberration: 0.0,
       ),
       CameraLens(
         id: 'zeiss_90_sonnar',
         name: '90mm Sonnar',
         focalLength: '90mm',
-        description: 'Tele klasik hangat untuk detail & portrait.',
+        description:
+            'Tele portrait Sonnar 90mm f/2.8 T* bersih, 3D pop mewah, & vignette alami -25%.',
         zoomLevel: 2.2,
         make: 'Carl Zeiss',
         focalLengthMm: 90,
         aperture: 2.8,
-        vignetteBoost: 0.12,
-        halationBoost: 0.16,
-        colorMatrix: <double>[
-          1.06,
-          0.02,
-          0.00,
-          0,
-          4,
-          0.00,
-          1.02,
-          0.00,
-          0,
-          1,
-          0.00,
-          0.00,
-          0.93,
-          0,
-          -2,
-          0.00,
-          0.00,
-          0.00,
-          1,
-          0,
-        ],
+        vignetteBoost: 0.07,
+        clarityBoost: 0.20,
+        chromaticAberration: 0.0,
       ),
     ],
   );
@@ -786,7 +705,218 @@ class VintagePresets {
   ];
 
   // ---------------------------------------------------------------------------
-  // 2A. 3 VARIAN PRESET KHUSUS LEICA M6 (Classic / Night / Monochrome)
+  // 2A. PRESET FILM LAB KHUSUS CANON EOS 300 (Kodak Gold & Fujifilm C200)
+  // ---------------------------------------------------------------------------
+
+  /// EOS 300 Gold 200 (Kodak Gold 200 Lab Print Simulation):
+  /// - Black point lifted 15/255 (~0.059), Highlight roll-off 243/255 (~0.953)
+  /// - Warm +550K golden cast + subtle Magenta tint (+8)
+  /// - Shadow tint: Teal #1A2E2B (13%), Highlight tint: Warm Cream #FFF3D6 (18%)
+  /// - Global sat -7% + Vibrance +10%, Skin tone +3° orange & +5% luminance
+  static const FilmStock eos300Gold = FilmStock(
+    id: 'eos300_gold_200',
+    name: 'EOS 300 Gold',
+    iso: 200,
+    era: 'EOS Kodak 200',
+    description:
+        'Lab Kodak Gold 2000-an: golden cast hangat + tint magenta tipis, shadow teal #1A2E2B, highlight krem #FFF3D6.',
+    accentColorValue: 0xFFE6A82E,
+    grainIntensity: 0.24,
+    shadowLift: 0.059,
+    highlightCeiling: 0.953,
+    shadowTintValue: 0xFF1A2E2B,
+    highlightTintValue: 0xFFFFF3D6,
+    highlightTintStrength: 0.18,
+    contrastStrength: 0.16,
+    halationStrength: 0.10,
+    halationColorValue: 0xFFFF5A1F,
+    selectiveHsl: SelectiveHslConfig.canonEos300,
+    // Warm (+550K) + slight Magenta tint + gentle -7% global saturation
+    colorMatrix: <double>[
+      1.04, 0.04, 0.02, 0, 5,
+      0.02, 0.97, 0.02, 0, 1,
+      0.03, 0.02, 0.89, 0, 2,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// EOS 300 Fuji C200 (Fujifilm C200 Lab Print Simulation):
+  /// - Black point lifted 16/255 (~0.063), Highlight roll-off 242/255 (~0.949)
+  /// - Warm +450K + subtle Green tint (+8)
+  /// - Shadow tint: Teal #1A2E2B (14%), Highlight tint: Warm Cream #FFF3D6 (16%)
+  static const FilmStock eos300FujiC200 = FilmStock(
+    id: 'eos300_fuji_c200',
+    name: 'EOS 300 C200',
+    iso: 200,
+    era: 'EOS Fuji C200',
+    description:
+        'Lab Fujifilm C200: hangat organik + tint hijau tipis, shadow teal #1A2E2B, highlight kertas analog #FFF3D6.',
+    accentColorValue: 0xFF39A86B,
+    grainIntensity: 0.26,
+    shadowLift: 0.063,
+    highlightCeiling: 0.949,
+    shadowTintValue: 0xFF1A2E2B,
+    highlightTintValue: 0xFFFFF3D6,
+    highlightTintStrength: 0.16,
+    contrastStrength: 0.17,
+    halationStrength: 0.10,
+    halationColorValue: 0xFFFF5A1F,
+    selectiveHsl: SelectiveHslConfig.canonEos300,
+    // Warm (+450K) + subtle Green tint + gentle -7% global saturation
+    colorMatrix: <double>[
+      1.01, 0.04, 0.02, 0, 4,
+      0.02, 1.03, 0.02, 0, 5,
+      0.02, 0.03, 0.89, 0, 0,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> canonEos300Films = <FilmStock>[
+    eos300Gold,
+    eos300FujiC200,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2B. PRESET KHUSUS NIKON FM2n (Cool-Neutral SIC Color & B&W Yellow Y48)
+  // ---------------------------------------------------------------------------
+
+  /// FM2n Color (Nikon SIC Cool-Neutral Look):
+  /// - Deep blacks 6/255 (~0.024), crisp metallic highlights 250/255 (~0.980)
+  /// - Steep midtone S-curve (+18%), cool-neutral WB, shadow slate #16202A, highlight #FAF8F2
+  /// - Rich solid primary saturation (+4%), Greens & Blues shifted slightly toward cyan/teal
+  static const FilmStock fm2nColor = FilmStock(
+    id: 'fm2n_sic_color',
+    name: 'FM2n Color',
+    iso: 400,
+    era: 'Nikon SIC',
+    description:
+        'Cool-Neutral Nikkor AI-S: hitam dalam, highlight crisp, shadow slate #16202A, warna primer solid & tajam.',
+    accentColorValue: 0xFF38BDF8,
+    grainIntensity: 0.26,
+    shadowLift: 0.024,
+    highlightCeiling: 0.980,
+    shadowTintValue: 0xFF16202A,
+    highlightTintValue: 0xFFFAF8F2,
+    highlightTintStrength: 0.10,
+    contrastStrength: 0.38,
+    halationStrength: 0.05,
+    halationColorValue: 0xFFFAF8F2,
+    selectiveHsl: SelectiveHslConfig.nikonFm2n,
+    // Cool-neutral balanced WB + rich primary saturation (+4%)
+    colorMatrix: <double>[
+      1.04, -0.02, -0.01, 0, -2,
+      -0.01, 1.04, -0.01, 0, -2,
+      -0.01, -0.01, 1.06, 0, -1,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// FM2n B&W Y48 (Photojournalist Tri-X + Yellow Y48 Filter Look):
+  /// - Channel Mixer: Red 45%, Green 40%, Blue 15% (dramatic skies, smooth skin)
+  /// - Deep blacks 5/255 (~0.020), crisp highlights 250/255 (~0.980), high contrast & gritty grain
+  static const FilmStock fm2nBwY48 = FilmStock(
+    id: 'fm2n_bw_y48',
+    name: 'FM2n B&W Y48',
+    iso: 400,
+    era: 'FM2n Press',
+    description:
+        'Jurnalis B&W Filter Kuning Y48 (45R/40G/15B): langit dramatis, kulit halus, kontras tegas & gritty grain.',
+    accentColorValue: 0xFFE2E8F0,
+    grainIntensity: 0.46,
+    shadowLift: 0.020,
+    highlightCeiling: 0.980,
+    shadowTintValue: 0xFF101418,
+    highlightTintValue: 0xFFFAF8F2,
+    highlightTintStrength: 0.06,
+    contrastStrength: 0.46,
+    halationStrength: 0.06,
+    halationColorValue: 0xFFFFFFFF,
+    colorMatrix: <double>[
+      0.45, 0.40, 0.15, 0, -4,
+      0.45, 0.40, 0.15, 0, -4,
+      0.45, 0.40, 0.15, 0, -4,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> nikonFm2nFilms = <FilmStock>[
+    fm2nColor,
+    fm2nBwY48,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2C. PRESET KHUSUS CONTAX G2 (Zeiss T* 3D Pop & TLA 200 Direct Flash)
+  // ---------------------------------------------------------------------------
+
+  /// G2 Zeiss T* (3D Pop Pro Film Look — Portra 400 / Zeiss T* Coating):
+  /// - Clean deep blacks 3.5/255 (~0.014), luminous highlights 252/255 (~0.988)
+  /// - Medium S-curve (+12%) paired with Zeiss 3D Pop Clarity (+18%)
+  /// - Warm +250K + subtle Magenta (+6), shadow #1E1A18 (6%), highlight #FFF7E8 (12%)
+  /// - Rich authoritative primaries (+12% sat) with protected glowing skin tones (-5% sat, +8% lum)
+  static const FilmStock g2ZeissPop = FilmStock(
+    id: 'contax_g2_zeiss_pop',
+    name: 'G2 Zeiss T*',
+    iso: 400,
+    era: 'Zeiss 3D Pop',
+    description:
+        '3D Pop khas Carl Zeiss T*: hitam bersih, warna merah & biru dalam, kulit berkilau, & fine grain halus.',
+    accentColorValue: 0xFFC5A880,
+    grainIntensity: 0.16,
+    shadowLift: 0.014,
+    highlightCeiling: 0.988,
+    shadowTintValue: 0xFF1E1A18,
+    highlightTintValue: 0xFFFFF7E8,
+    highlightTintStrength: 0.12,
+    contrastStrength: 0.24,
+    halationStrength: 0.04,
+    halationColorValue: 0xFFFFF7E8,
+    selectiveHsl: SelectiveHslConfig.contaxG2,
+    // +250K subtle creamy warmth + +6 magenta tint + +12% authoritative primary richness
+    colorMatrix: <double>[
+      1.12, -0.04, -0.02, 0, 2,
+      -0.03, 1.07, -0.03, 0, -1,
+      -0.02, -0.04, 1.11, 0, 2,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  /// G2 TLA 200 Flash (Direct Flash Editorial Night Look):
+  /// - High contrast, crisp specular center illumination + rapid background light fall-off
+  /// - Clean deep blacks 3/255 (~0.012), punchy specular highlights 253/255 (~0.992)
+  static const FilmStock g2DirectFlash = FilmStock(
+    id: 'contax_g2_tla200_flash',
+    name: 'G2 TLA 200',
+    iso: 800,
+    era: 'Direct Flash',
+    description:
+        'Mode Flash TLA 200: kontras tinggi, kilau tajam di tengah subjek, & latar belakang jatuh gelap cepat.',
+    accentColorValue: 0xFFF59E0B,
+    grainIntensity: 0.22,
+    shadowLift: 0.012,
+    highlightCeiling: 0.992,
+    shadowTintValue: 0xFF181514,
+    highlightTintValue: 0xFFFFFBF2,
+    highlightTintStrength: 0.16,
+    contrastStrength: 0.42,
+    halationStrength: 0.12,
+    halationColorValue: 0xFFFFE4C4,
+    directFlashStrength: 0.65,
+    selectiveHsl: SelectiveHslConfig.contaxG2,
+    colorMatrix: <double>[
+      1.13, -0.04, -0.02, 0, 0,
+      -0.03, 1.09, -0.03, 0, -2,
+      -0.02, -0.04, 1.10, 0, -1,
+      0.00, 0.00, 0.00, 1, 0,
+    ],
+  );
+
+  static const List<FilmStock> contaxG2Films = <FilmStock>[
+    g2ZeissPop,
+    g2DirectFlash,
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 2B. 3 VARIAN PRESET KHUSUS LEICA M6 (Classic / Night / Monochrome)
   // ---------------------------------------------------------------------------
 
   /// M6 Classic (Moody Daylight / Street Portra Look):

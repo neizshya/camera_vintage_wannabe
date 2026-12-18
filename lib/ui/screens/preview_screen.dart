@@ -1,6 +1,6 @@
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
@@ -8,12 +8,13 @@ import 'package:video_player/video_player.dart';
 import '../../models/captured_photo.dart';
 
 /// Full-screen swipeable media preview (photos & videos) connected directly
-/// to the iOS Photos library so users can slide seamlessly through previous items.
+/// to the iOS Photos library with slide browsing, video playback, and deletion.
 class PreviewScreen extends StatefulWidget {
   const PreviewScreen({
     super.key,
     required this.galleryAssets,
     required this.onOpenGallery,
+    this.onDeleteAsset,
     this.latestCapturedPhoto,
     this.initialIndex = 0,
   });
@@ -21,6 +22,7 @@ class PreviewScreen extends StatefulWidget {
   final List<AssetEntity> galleryAssets;
   final CapturedPhoto? latestCapturedPhoto;
   final VoidCallback onOpenGallery;
+  final Future<bool> Function(String assetId)? onDeleteAsset;
   final int initialIndex;
 
   @override
@@ -30,20 +32,24 @@ class PreviewScreen extends StatefulWidget {
 class _PreviewScreenState extends State<PreviewScreen> {
   late final PageController _pageController;
   late final ScrollController _stripController;
+  late List<AssetEntity> _assets;
+  CapturedPhoto? _fallbackMedia;
   late int _currentIndex;
+  bool _isDeleting = false;
 
   final Map<String, Future<Uint8List?>> _fullResCache = {};
   final Map<String, Future<Uint8List?>> _thumbCache = {};
 
-  bool get _usingGalleryAssets => widget.galleryAssets.isNotEmpty;
+  bool get _usingGalleryAssets => _assets.isNotEmpty;
 
-  int get _itemCount => _usingGalleryAssets
-      ? widget.galleryAssets.length
-      : (widget.latestCapturedPhoto != null ? 1 : 0);
+  int get _itemCount =>
+      _usingGalleryAssets ? _assets.length : (_fallbackMedia != null ? 1 : 0);
 
   @override
   void initState() {
     super.initState();
+    _assets = List<AssetEntity>.from(widget.galleryAssets);
+    _fallbackMedia = widget.latestCapturedPhoto;
     _currentIndex =
         widget.initialIndex.clamp(0, _itemCount > 0 ? _itemCount - 1 : 0);
     _pageController = PageController(initialPage: _currentIndex);
@@ -86,14 +92,139 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
+  Future<void> _handleDeleteCurrent() async {
+    if (_isDeleting || _itemCount == 0) return;
+    HapticFeedback.mediumImpact();
+
+    if (_usingGalleryAssets) {
+      final target = _assets[_currentIndex];
+      final isVideo = target.type == AssetType.video;
+      final deleteFn = widget.onDeleteAsset;
+      if (deleteFn == null) return;
+
+      setState(() => _isDeleting = true);
+      try {
+        // On iOS, PhotoManager.editor.deleteWithIds shows Apple's native confirmation sheet.
+        final deleted = await deleteFn(target.id);
+        if (!mounted) return;
+        if (deleted) {
+          _fullResCache.remove(target.id);
+          _thumbCache.remove(target.id);
+          setState(() {
+            _assets.removeAt(_currentIndex);
+            if (_currentIndex == 0) {
+              _fallbackMedia = null;
+            }
+            if (_assets.isEmpty) {
+              _currentIndex = 0;
+            } else if (_currentIndex >= _assets.length) {
+              _currentIndex = _assets.length - 1;
+            }
+          });
+          if (_assets.isNotEmpty && _pageController.hasClients) {
+            _pageController.jumpToPage(_currentIndex);
+          }
+          _showStatusToast(
+            isVideo ? 'Video dihapus dari Photos' : 'Foto dihapus dari Photos',
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          _showStatusToast('Gagal menghapus: $e', isError: true);
+        }
+      } finally {
+        if (mounted) {
+          setState(() => _isDeleting = false);
+        }
+      }
+      return;
+    }
+
+    // Local fallback media deletion (when gallery permission is Add-Only).
+    final localMedia = _fallbackMedia;
+    if (localMedia == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1D1C1A),
+        title: Text(
+          localMedia.isVideo ? 'Hapus Video?' : 'Hapus Foto?',
+          style: const TextStyle(color: Colors.white, fontSize: 16),
+        ),
+        content: const Text(
+          'Hapus file preview ini dari penyimpanan sementara?',
+          style: TextStyle(color: Color(0xFFB5B0A6), fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text(
+              'Batal',
+              style: TextStyle(color: Color(0xFF9C968B)),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              'Hapus',
+              style: TextStyle(color: Color(0xFFFF453A)),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final file = File(localMedia.filePath);
+    if (file.existsSync()) {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() => _fallbackMedia = null);
+    _showStatusToast(localMedia.isVideo ? 'Video dihapus' : 'Foto dihapus');
+  }
+
+  void _showStatusToast(String message, {bool isError = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor:
+            isError ? const Color(0xFF3A1D1D) : const Color(0xFF1B1A17),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color:
+                isError ? const Color(0xFFFF453A) : const Color(0xFFE09F3E),
+            width: 1,
+          ),
+        ),
+        duration: const Duration(seconds: 2),
+        content: Text(
+          message,
+          style: const TextStyle(
+            fontFamily: 'Courier',
+            color: Color(0xFFF3EFE6),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentAsset =
-        _usingGalleryAssets && _currentIndex < widget.galleryAssets.length
-            ? widget.galleryAssets[_currentIndex]
+        _usingGalleryAssets && _currentIndex < _assets.length
+            ? _assets[_currentIndex]
             : null;
-    final showGearBadge =
-        _currentIndex == 0 && widget.latestCapturedPhoto != null;
+    final showGearBadge = _currentIndex == 0 && _fallbackMedia != null;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0D0C),
@@ -127,6 +258,28 @@ class _PreviewScreenState extends State<PreviewScreen> {
           ],
         ),
         actions: [
+          if (_itemCount > 0)
+            IconButton(
+              key: const ValueKey('preview_delete_button'),
+              tooltip: currentAsset?.type == AssetType.video
+                  ? 'Hapus Video'
+                  : 'Hapus Foto',
+              onPressed: _isDeleting ? null : _handleDeleteCurrent,
+              icon: _isDeleting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        color: Color(0xFFFF453A),
+                        strokeWidth: 1.8,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.delete_outline,
+                      size: 20,
+                      color: Color(0xFFFF5A4E),
+                    ),
+            ),
           TextButton.icon(
             onPressed: widget.onOpenGallery,
             icon: const Icon(
@@ -143,7 +296,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
         ],
       ),
       body: SafeArea(
@@ -165,7 +318,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       },
                       itemBuilder: (context, index) {
                         if (_usingGalleryAssets) {
-                          final asset = widget.galleryAssets[index];
+                          final asset = _assets[index];
                           if (asset.type == AssetType.video) {
                             return _VideoAssetPlayer(
                               key: ValueKey('video_asset_${asset.id}'),
@@ -174,7 +327,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                           }
                           return _buildImageAssetPage(asset);
                         }
-                        final fallback = widget.latestCapturedPhoto!;
+                        final fallback = _fallbackMedia!;
                         if (fallback.isVideo) {
                           return _VideoFilePlayer(
                             key: ValueKey('video_file_${fallback.filePath}'),
@@ -186,7 +339,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                     ),
                   ),
                   if (showGearBadge) _buildCapturedGearBanner(),
-                  if (_usingGalleryAssets && widget.galleryAssets.length > 1)
+                  if (_usingGalleryAssets && _assets.length > 1)
                     _buildFilmstripScrubber(),
                 ],
               ),
@@ -196,6 +349,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   Widget _buildImageAssetPage(AssetEntity asset) {
     return FutureBuilder<Uint8List?>(
+      key: ValueKey('image_asset_${asset.id}'),
       future: _loadFullImage(asset),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting &&
@@ -264,7 +418,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   Widget _buildCapturedGearBanner() {
-    final photo = widget.latestCapturedPhoto!;
+    final photo = _fallbackMedia!;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -310,10 +464,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
         controller: _stripController,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         scrollDirection: Axis.horizontal,
-        itemCount: widget.galleryAssets.length,
+        itemCount: _assets.length,
         separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
-          final asset = widget.galleryAssets[index];
+          final asset = _assets[index];
           final isActive = index == _currentIndex;
           final isVideo = asset.type == AssetType.video;
 

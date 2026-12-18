@@ -13,8 +13,11 @@ class CameraLens extends Equatable {
     this.aperture = 2.8,
     this.vignetteBoost = 0.0,
     this.softness = 0.0,
+    this.clarityBoost = 0.0,
     this.chromaticAberration = 0.0,
     this.halationBoost = 0.0,
+    this.sicFlareStrength = 0.0,
+    this.barrelDistortion = 0.0,
     this.colorMatrix = identityColorMatrix,
   });
 
@@ -36,11 +39,20 @@ class CameraLens extends Equatable {
   final double vignetteBoost;
   final double softness;
 
+  /// Local micro-contrast / clarity boost (e.g. +10% for Nikkor AI-S glass optics).
+  final double clarityBoost;
+
   /// Subtle radial RGB fringing near frame corners (0.0–1.0).
   final double chromaticAberration;
 
   /// Extra optical highlight bloom/glow from vintage glass coatings (0.0–1.0).
   final double halationBoost;
+
+  /// Subtle emerald/magenta coating ghost flare when facing strong light sources.
+  final double sicFlareStrength;
+
+  /// Subtle wide-angle convex barrel distortion (e.g. 0.015 = +1.5% on 28mm kit lens).
+  final double barrelDistortion;
   final List<double> colorMatrix;
 
   @override
@@ -55,8 +67,11 @@ class CameraLens extends Equatable {
         aperture,
         vignetteBoost,
         softness,
+        clarityBoost,
         chromaticAberration,
         halationBoost,
+        sicFlareStrength,
+        barrelDistortion,
         colorMatrix,
       ];
 }

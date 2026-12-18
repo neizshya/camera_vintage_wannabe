@@ -45,6 +45,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<VideoRecordingToggled>(_onVideoRecordingToggled);
     on<GalleryOpened>(_onGalleryOpened);
     on<GalleryRefreshed>(_onGalleryRefreshed);
+    on<GalleryAssetRemoved>(_onGalleryAssetRemoved);
   }
 
   final CameraService _cameraService;
@@ -57,7 +58,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   // Remember user's last gear choices per mode when toggling Photo <-> Video.
   VintageCamera _lastPhotoCamera = VintagePresets.canonEos300;
   CameraLens _lastPhotoLens = VintagePresets.canonEos300.defaultLens;
-  FilmStock _lastPhotoFilm = VintagePresets.kodakGold200;
+  FilmStock _lastPhotoFilm = VintagePresets.eos300Gold;
 
   VintageCamera _lastVideoCamcorder = VintagePresets.sonyHandycamHi8;
   CameraLens _lastVideoLens = VintagePresets.sonyHandycamHi8.defaultLens;
@@ -67,6 +68,15 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
   Future<void> focusAt(Offset normalizedPoint) =>
       _cameraService.setFocusAndExposurePoint(normalizedPoint);
+
+  /// Deletes a photo or video from iOS Photos and updates BLoC gallery state.
+  Future<bool> deleteGalleryAsset(String assetId) async {
+    final deleted = await _galleryService.deleteAsset(assetId);
+    if (deleted) {
+      add(GalleryAssetRemoved(assetId));
+    }
+    return deleted;
+  }
 
   ResolutionPreset _resolutionForState(CameraState target) {
     if (!target.isVideoMode) return ResolutionPreset.max;
@@ -256,11 +266,29 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
     FilmStock nextFilm = state.selectedFilm;
     if (!state.isVideoMode) {
-      if (nextCamera.id == VintagePresets.leicaM6.id &&
+      final isBodySpecificFilm =
+          VintagePresets.canonEos300Films.contains(state.selectedFilm) ||
+              VintagePresets.nikonFm2nFilms.contains(state.selectedFilm) ||
+              VintagePresets.contaxG2Films.contains(state.selectedFilm) ||
+              VintagePresets.leicaM6Films.contains(state.selectedFilm);
+
+      if (nextCamera.id == VintagePresets.canonEos300.id &&
+          !VintagePresets.canonEos300Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.eos300Gold;
+      } else if (nextCamera.id == VintagePresets.nikonFm2n.id &&
+          !VintagePresets.nikonFm2nFilms.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.fm2nColor;
+      } else if (nextCamera.id == VintagePresets.contaxG2.id &&
+          !VintagePresets.contaxG2Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.g2ZeissPop;
+      } else if (nextCamera.id == VintagePresets.leicaM6.id &&
           !VintagePresets.leicaM6Films.contains(state.selectedFilm)) {
         nextFilm = VintagePresets.m6Classic;
-      } else if (nextCamera.id != VintagePresets.leicaM6.id &&
-          VintagePresets.leicaM6Films.contains(state.selectedFilm)) {
+      } else if (nextCamera.id != VintagePresets.canonEos300.id &&
+          nextCamera.id != VintagePresets.nikonFm2n.id &&
+          nextCamera.id != VintagePresets.contaxG2.id &&
+          nextCamera.id != VintagePresets.leicaM6.id &&
+          isBodySpecificFilm) {
         nextFilm = VintagePresets.kodakGold200;
       }
     }
@@ -538,6 +566,16 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   ) async {
     final recentPhotos = await _safeLoadGallery();
     emit(state.copyWith(galleryAssets: recentPhotos));
+  }
+
+  void _onGalleryAssetRemoved(
+    GalleryAssetRemoved event,
+    Emitter<CameraState> emit,
+  ) {
+    final updated = state.galleryAssets
+        .where((asset) => asset.id != event.assetId)
+        .toList(growable: false);
+    emit(state.copyWith(galleryAssets: updated));
   }
 
   Future<void> _onGalleryOpened(

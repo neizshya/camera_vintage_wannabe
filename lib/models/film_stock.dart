@@ -23,6 +23,7 @@ class FilmStock extends Equatable {
     this.contrastStrength = 0.22,
     this.halationStrength = 0.14,
     this.halationColorValue = 0xFFFF682C,
+    this.directFlashStrength = 0.0,
     this.selectiveHsl,
   });
 
@@ -57,7 +58,10 @@ class FilmStock extends Equatable {
   /// Warm glow color for halation (red-orange for CineStill/color film, white for B&W).
   final int halationColorValue;
 
-  /// Optional per-hue selective HSL grading (e.g., Leica M6 film profiles).
+  /// On-camera direct flash look (e.g. Contax TLA 200: bright specular center + fast fall-off).
+  final double directFlashStrength;
+
+  /// Optional per-hue selective HSL grading (e.g., Leica M6 / EOS 300 / Contax G2 profiles).
   final SelectiveHslConfig? selectiveHsl;
 
   @override
@@ -78,6 +82,7 @@ class FilmStock extends Equatable {
         contrastStrength,
         halationStrength,
         halationColorValue,
+        directFlashStrength,
         selectiveHsl,
       ];
 }

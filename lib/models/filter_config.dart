@@ -14,7 +14,10 @@ class FilterConfig extends Equatable {
     required this.lightLeakIntensity,
     required this.scanlineIntensity,
     required this.softness,
+    required this.clarityBoost,
     required this.chromaticAberration,
+    required this.sicFlareStrength,
+    required this.barrelDistortion,
     required this.shadowLift,
     required this.highlightCeiling,
     required this.shadowTintValue,
@@ -23,6 +26,7 @@ class FilterConfig extends Equatable {
     required this.contrastStrength,
     required this.halationStrength,
     required this.halationColorValue,
+    required this.directFlashStrength,
     this.selectiveHsl,
     required this.portraitAspectRatio,
     required this.zoomLevel,
@@ -56,10 +60,13 @@ class FilterConfig extends Equatable {
       lightLeakIntensity: camera.lightLeakIntensity.clamp(0.0, 1.0).toDouble(),
       scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
+      clarityBoost: lens.clarityBoost.clamp(0.0, 0.5).toDouble(),
       chromaticAberration:
           (lens.chromaticAberration + (camera.hasFixedLens ? 0.14 : 0.0))
               .clamp(0.0, 1.0)
               .toDouble(),
+      sicFlareStrength: lens.sicFlareStrength.clamp(0.0, 1.0).toDouble(),
+      barrelDistortion: lens.barrelDistortion.clamp(0.0, 0.06).toDouble(),
       shadowLift:
           (film.shadowLift + polaroidFadeBoost).clamp(0.0, 0.32).toDouble(),
       highlightCeiling: film.highlightCeiling.clamp(0.85, 1.0).toDouble(),
@@ -71,6 +78,7 @@ class FilterConfig extends Equatable {
           .clamp(0.0, 1.0)
           .toDouble(),
       halationColorValue: film.halationColorValue,
+      directFlashStrength: film.directFlashStrength.clamp(0.0, 1.0).toDouble(),
       selectiveHsl: film.selectiveHsl,
       portraitAspectRatio: camera.portraitAspectRatio,
       zoomLevel: lens.zoomLevel.clamp(1.0, 4.0).toDouble(),
@@ -85,7 +93,10 @@ class FilterConfig extends Equatable {
   final double lightLeakIntensity;
   final double scanlineIntensity;
   final double softness;
+  final double clarityBoost;
   final double chromaticAberration;
+  final double sicFlareStrength;
+  final double barrelDistortion;
   final double shadowLift;
   final double highlightCeiling;
   final int shadowTintValue;
@@ -94,6 +105,7 @@ class FilterConfig extends Equatable {
   final double contrastStrength;
   final double halationStrength;
   final int halationColorValue;
+  final double directFlashStrength;
   final SelectiveHslConfig? selectiveHsl;
   final double portraitAspectRatio;
   final double zoomLevel;
@@ -133,7 +145,10 @@ class FilterConfig extends Equatable {
         lightLeakIntensity,
         scanlineIntensity,
         softness,
+        clarityBoost,
         chromaticAberration,
+        sicFlareStrength,
+        barrelDistortion,
         shadowLift,
         highlightCeiling,
         shadowTintValue,
@@ -142,6 +157,7 @@ class FilterConfig extends Equatable {
         contrastStrength,
         halationStrength,
         halationColorValue,
+        directFlashStrength,
         selectiveHsl,
         portraitAspectRatio,
         zoomLevel,

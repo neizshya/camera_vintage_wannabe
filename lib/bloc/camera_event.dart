@@ -101,3 +101,12 @@ final class GalleryOpened extends CameraEvent {
 final class GalleryRefreshed extends CameraEvent {
   const GalleryRefreshed();
 }
+
+final class GalleryAssetRemoved extends CameraEvent {
+  const GalleryAssetRemoved(this.assetId);
+
+  final String assetId;
+
+  @override
+  List<Object?> get props => [assetId];
+}

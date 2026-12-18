@@ -65,9 +65,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Default gear is Canon EOS 300 + 50mm + Kodak Gold 200.
+    // Default gear is Canon EOS 300 + EF 28-90mm (28mm) + EOS 300 Gold.
     expect(
-      find.text('Canon EOS 300 • 50mm • Kodak Gold 200'),
+      find.text('Canon EOS 300 • 28mm • EOS 300 Gold'),
       findsOneWidget,
     );
 
@@ -75,9 +75,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('camera_card_contax_g2')));
     await tester.pumpAndSettle();
 
-    // Lens automatically resets to Contax G2's default lens (45mm Planar).
+    // Lens resets to Contax G2's default (45mm Planar) & film auto-loads G2 Zeiss T*.
     expect(
-      find.text('Contax G2 • 45mm • Kodak Gold 200'),
+      find.text('Contax G2 • 45mm • G2 Zeiss T*'),
       findsOneWidget,
     );
 
@@ -87,7 +87,7 @@ void main() {
 
     expect(find.text('45mm Planar'), findsOneWidget);
     expect(find.text('28mm Biogon'), findsOneWidget);
-    expect(find.text('EF 50mm f/1.4'), findsNothing);
+    expect(find.text('EF 28-90mm (28mm)'), findsNothing);
 
     // Switch back to Camera tab and scroll to fixed-lens Olympus µ-II.
     await tester.tap(find.byKey(const ValueKey('gear_tab_camera')));

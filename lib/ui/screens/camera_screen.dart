@@ -684,6 +684,7 @@ class _CameraScreenState extends State<CameraScreen>
           galleryAssets: state.galleryAssets,
           latestCapturedPhoto: state.lastCapturedPhoto,
           onOpenGallery: () => bloc.add(const GalleryOpened()),
+          onDeleteAsset: bloc.deleteGalleryAsset,
         ),
       ),
     );

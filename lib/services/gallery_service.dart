@@ -46,6 +46,17 @@ class GalleryService {
     return albums.first.getAssetListRange(start: 0, end: count);
   }
 
+  /// Deletes a photo or video asset from iOS Photos (moves to Recently Deleted
+  /// after iOS native confirmation). Returns true if actually deleted.
+  Future<bool> deleteAsset(String assetId) async {
+    final permission = await PhotoManager.requestPermissionExtend();
+    if (!permission.hasAccess) {
+      return false;
+    }
+    final deletedIds = await PhotoManager.editor.deleteWithIds(<String>[assetId]);
+    return deletedIds.contains(assetId);
+  }
+
   Future<void> openGallery() async {
     await Gal.open();
   }

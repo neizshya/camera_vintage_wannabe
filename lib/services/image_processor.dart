@@ -9,18 +9,13 @@ import 'package:path_provider/path_provider.dart';
 import '../models/filter_config.dart';
 import '../models/selective_hsl_config.dart';
 
-/// Applies authentic 1990s–2000s analog film rendering off the main UI isolate:
-/// - HD aspect ratio crop & resize (up to 3024px)
-/// - Optical edge chromatic aberration
-/// - 4x5 color grading & white balance matrix
-/// - Selective HSL per-hue adjustments (earthy greens, warm skin, calm blues)
-/// - Film S-curve with faded black floor & highlight ceiling compression
-/// - Split-toning (distinct shadow & highlight casts)
-/// - Micro-contrast digital anti-oversharpening softness
-/// - Red-channel highlight halation blended via Screen mode
-/// - Organic multi-band light leak & optical vignette
-/// - Midtone-weighted analog silver-halide grain
-/// - Glowing 90s quartz date stamp & Polaroid 600 frame
+/// Physically ordered 6-stage analog film rendering pipeline off the UI isolate:
+/// 1. Lens Optical Distortion (Barrel Distortion) & Edge Chromatic Aberration
+/// 2. Highlight Halation / Specular Bloom (Screen blend)
+/// 3. Film Chemical Grading (ColorMatrix, Selective HSL/Vibrance, Tone Curve, Split Toning)
+/// 4. Wide-Feathered Optical Vignetting & Organic Light Leak
+/// 5. Monochromatic Organic Film Grain (midtones & shadows weighted)
+/// 6. Glowing #FF5A1F LED Quartz Date Stamp (and optional Polaroid border)
 class ImageProcessor {
   const ImageProcessor();
 
@@ -63,23 +58,27 @@ class ImageProcessor {
     working = _cropToAspectRatio(working, filter.portraitAspectRatio);
     working = _resizeIfNeeded(working, _maxLongEdge);
 
-    // Subtle anti-digital-oversharpening softness pass before film grain.
+    // Subtle anti-digital-oversharpening lens softness OR Nikkor AI-S micro-contrast clarity.
     if (filter.softness > 0.04) {
       working = _applyMicroSoftness(working, filter.softness);
+    } else if (filter.clarityBoost > 0.02) {
+      working = _applyMicroClarity(working, filter.clarityBoost);
     }
 
-    // Precompute highlight halation bloom from brightest regions before grading.
-    final _BloomField? bloom = filter.halationStrength > 0.04
-        ? _computeHalationBloom(working, filter)
-        : null;
+    // Precompute specular highlight bloom (for halation and/or Nikon SIC ghost flare).
+    final _BloomField? bloom =
+        (filter.halationStrength > 0.04 || filter.sicFlareStrength > 0.04)
+            ? _computeHalationBloom(working, filter)
+            : null;
 
-    // Clone source only when radial chromatic aberration needs shifted sampling.
-    final img.Image? caSource =
-        filter.chromaticAberration > 0.04 ? working.clone() : null;
+    // Clone source when optical barrel distortion or edge CA needs offset sampling.
+    final bool needsOpticalSource =
+        filter.chromaticAberration > 0.04 || filter.barrelDistortion > 0.001;
+    final img.Image? opticalSource = needsOpticalSource ? working.clone() : null;
 
     _applyAnalogFilmPass(
       target: working,
-      caSource: caSource,
+      opticalSource: opticalSource,
       bloom: bloom,
       filter: filter,
     );
@@ -119,6 +118,35 @@ class ImageProcessor {
           ..r = (c.r * invMix + avgR * mix).round()
           ..g = (c.g * invMix + avgG * mix).round()
           ..b = (c.b * invMix + avgB * mix).round();
+      }
+    }
+    return out;
+  }
+
+  /// Adds crisp optical micro-contrast / clarity (+10% local edge definition)
+  /// characteristic of all-glass Nikkor AI-S lenses.
+  static img.Image _applyMicroClarity(img.Image source, double clarity) {
+    final amount = (clarity * 1.45).clamp(0.0, 0.45);
+    final width = source.width;
+    final height = source.height;
+    final out = source.clone();
+
+    for (var y = 1; y < height - 1; y++) {
+      for (var x = 1; x < width - 1; x++) {
+        final c = source.getPixel(x, y);
+        final l = source.getPixel(x - 1, y);
+        final r = source.getPixel(x + 1, y);
+        final t = source.getPixel(x, y - 1);
+        final b = source.getPixel(x, y + 1);
+
+        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
+        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
+        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+
+        out.getPixel(x, y)
+          ..r = (c.r + (c.r - avgR) * amount).clamp(0.0, 255.0).round()
+          ..g = (c.g + (c.g - avgG) * amount).clamp(0.0, 255.0).round()
+          ..b = (c.b + (c.b - avgB) * amount).clamp(0.0, 255.0).round();
       }
     }
     return out;
@@ -166,8 +194,8 @@ class ImageProcessor {
   }
 
   /// Builds a 256-entry film S-curve mapping input 0.0 -> [shadowLift]
-  /// (e.g. 0.04–0.06 faded blacks) and input 1.0 -> [highlightCeiling]
-  /// (e.g. 0.94–0.96 compressed film print highlights).
+  /// (e.g. 12–18/255 faded film blacks) and input 1.0 -> [highlightCeiling]
+  /// (e.g. 240–245/255 soft highlight roll-off).
   static Float64List buildToneLut(FilterConfig filter) {
     final lut = Float64List(256);
     final lift = filter.shadowLift.clamp(0.0, 0.35);
@@ -176,14 +204,11 @@ class ImageProcessor {
 
     for (var i = 0; i < 256; i++) {
       final x = i / 255.0;
-      // Gentle S-curve contrast
       final sCurve = x * x * (3.0 - 2.0 * x);
       final contrasted = x + (sCurve - x) * (contrast * 1.35);
-      // Soft film shoulder roll-off near highlights
       final shoulder = contrasted > 0.80
           ? 0.80 + (contrasted - 0.80) * (1.0 - (contrasted - 0.80) * 0.32)
           : contrasted;
-      // Normalize so 0.0 -> lift and 1.0 -> ceiling exactly
       final maxShoulder = 0.80 + 0.20 * (1.0 - 0.20 * 0.32);
       final normalized = (shoulder / maxShoulder).clamp(0.0, 1.0);
       final mapped = lift + normalized * (ceiling - lift);
@@ -192,7 +217,7 @@ class ImageProcessor {
     return lut;
   }
 
-  /// Applies smooth per-hue selective HSL adjustments (Leica M6 color science).
+  /// Applies smooth per-hue selective HSL & subtle vibrance adjustments.
   static (double, double, double) applySelectiveHsl(
     double r255,
     double g255,
@@ -224,12 +249,20 @@ class ImageProcessor {
     }
     if (h < 0) h += 360.0;
 
-    // Smooth triangular hue band weights (no abrupt color stepping)
-    final greenW = _hueBandWeight(h, center: 122.0, halfWidth: 46.0);
-    final yellowW = _hueBandWeight(h, center: 58.0, halfWidth: 26.0);
+    // Subtle vibrance lifts muted tones without oversaturating already vivid colors.
+    if (hsl.vibranceBoost != 0.0) {
+      s += hsl.vibranceBoost * (1.0 - s) * s * 1.8;
+    }
+
+    final redW = _hueBandWeight(h, center: 6.0, halfWidth: 22.0);
     final orangeW = _hueBandWeight(h, center: 28.0, halfWidth: 26.0);
+    final yellowW = _hueBandWeight(h, center: 58.0, halfWidth: 26.0);
+    final greenW = _hueBandWeight(h, center: 122.0, halfWidth: 46.0);
     final blueW = _hueBandWeight(h, center: 222.0, halfWidth: 44.0);
 
+    if (redW > 0 && hsl.redToOrangeHueShiftDeg != 0) {
+      h += hsl.redToOrangeHueShiftDeg * redW;
+    }
     if (greenW > 0) {
       h += hsl.greenHueShiftDeg * greenW;
       s *= 1.0 - (1.0 - hsl.greenSaturationScale) * greenW;
@@ -237,11 +270,16 @@ class ImageProcessor {
     if (yellowW > 0) {
       h += hsl.yellowHueShiftDeg * yellowW;
     }
-    if (orangeW > 0 && hsl.orangeLuminanceBoost != 0) {
-      // Gently brighten skin-tone / orange luminance without blowing highlights
-      l += hsl.orangeLuminanceBoost * orangeW * (1.0 - l * 0.55) * (0.4 + 0.6 * s);
+    if (orangeW > 0) {
+      if (hsl.orangeSaturationScale != 1.0) {
+        s *= 1.0 - (1.0 - hsl.orangeSaturationScale) * orangeW;
+      }
+      if (hsl.orangeLuminanceBoost != 0) {
+        l += hsl.orangeLuminanceBoost * orangeW * (1.0 - l * 0.55) * (0.4 + 0.6 * s);
+      }
     }
     if (blueW > 0) {
+      h += hsl.blueHueShiftDeg * blueW;
       s *= 1.0 - (1.0 - hsl.blueSaturationScale) * blueW;
     }
 
@@ -249,7 +287,6 @@ class ImageProcessor {
     s = s.clamp(0.0, 1.0);
     l = l.clamp(0.0, 1.0);
 
-    // HSL -> RGB
     final c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     final x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
     final m = l - c * 0.5;
@@ -299,12 +336,11 @@ class ImageProcessor {
     if (diff > 180.0) diff = 360.0 - diff;
     if (diff >= halfWidth) return 0.0;
     final t = 1.0 - (diff / halfWidth);
-    // Smoothstep bell curve
     return t * t * (3.0 - 2.0 * t);
   }
 
-  /// Extracts brightest highlight threshold pixels and applies 2-pass blur
-  /// for realistic red-channel film halation.
+  /// Extracts brightest specular highlight pixels and applies 2-pass blur
+  /// for realistic warm red-orange film halation.
   static _BloomField _computeHalationBloom(
     img.Image source,
     FilterConfig filter,
@@ -323,15 +359,15 @@ class ImageProcessor {
         final sx = (x * scaleX).floor().clamp(0, source.width - 1);
         final p = source.getPixel(sx, sy);
         final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) / 255.0;
-        if (lum > 0.72) {
-          final excess = ((lum - 0.72) / 0.28).clamp(0.0, 1.0);
+        if (lum > 0.74) {
+          final excess = ((lum - 0.74) / 0.26).clamp(0.0, 1.0);
           grid[rowOffset + x] = excess * excess;
         }
       }
     }
 
     final temp = Float32List(bw * bh);
-    const radius = 6;
+    const radius = 5;
     for (var pass = 0; pass < 2; pass++) {
       for (var y = 0; y < bh; y++) {
         final row = y * bw;
@@ -376,7 +412,7 @@ class ImageProcessor {
 
   static void _applyAnalogFilmPass({
     required img.Image target,
-    required img.Image? caSource,
+    required img.Image? opticalSource,
     required _BloomField? bloom,
     required FilterConfig filter,
   }) {
@@ -395,7 +431,10 @@ class ImageProcessor {
     final vignetteStrength = filter.vignetteIntensity;
     final grainBase = filter.grainIntensity * 30.0;
     final leakStrength = filter.lightLeakIntensity;
-    final caMaxShift = filter.chromaticAberration * width * 0.0032;
+    final caStrength = filter.chromaticAberration;
+    final caMaxShift = caStrength * math.max(1.5, width * 0.0022);
+    final barrelK = filter.barrelDistortion;
+    final barrelZoom = barrelK > 0 ? 1.0 / (1.0 + barrelK * 0.6) : 1.0;
 
     final sTint = filter.shadowTintValue;
     final sR = ((sTint >> 16) & 0xFF).toDouble();
@@ -420,33 +459,95 @@ class ImageProcessor {
         final distSq = dx * dx + dy2;
 
         final pixel = target.getPixel(x, y);
-        double r = pixel.r.toDouble();
-        double g = pixel.g.toDouble();
-        double b = pixel.b.toDouble();
+        double r;
+        double g;
+        double b;
 
-        // 1. Optical Edge Chromatic Aberration
-        if (caSource != null && distSq > 0.12) {
-          final edgeFactor = ((distSq - 0.12) / 1.88).clamp(0.0, 1.0);
-          final shiftX =
-              ((x - halfW) / math.max(1.0, halfW)) * caMaxShift * edgeFactor;
-          final shiftY =
-              ((y - halfH) / math.max(1.0, halfH)) * caMaxShift * edgeFactor;
+        // STAGE 1: Optical Barrel Distortion & Edge Chromatic Aberration
+        if (opticalSource != null) {
+          double srcX = x.toDouble();
+          double srcY = y.toDouble();
+          if (barrelK > 0.0005) {
+            final factor = (1.0 + barrelK * distSq) * barrelZoom;
+            srcX = halfW + (dx * factor) * halfW;
+            srcY = halfH + (dy * factor) * halfH;
+          }
 
-          final rx = (x + shiftX).round().clamp(0, width - 1);
-          final ry = (y + shiftY).round().clamp(0, height - 1);
-          final bx = (x - shiftX).round().clamp(0, width - 1);
-          final by = (y - shiftY).round().clamp(0, height - 1);
+          final baseX = srcX.round().clamp(0, width - 1);
+          final baseY = srcY.round().clamp(0, height - 1);
+          final centerSample = opticalSource.getPixel(baseX, baseY);
+          r = centerSample.r.toDouble();
+          g = centerSample.g.toDouble();
+          b = centerSample.b.toDouble();
 
-          r = caSource.getPixel(rx, ry).r.toDouble();
-          b = caSource.getPixel(bx, by).b.toDouble();
+          if (caStrength > 0.04 && distSq > 0.16) {
+            final edgeFactor = ((distSq - 0.16) / 1.84).clamp(0.0, 1.0);
+            final shiftX = dx * caMaxShift * edgeFactor;
+            final shiftY = dy * caMaxShift * edgeFactor;
+
+            final rx = (srcX + shiftX).round().clamp(0, width - 1);
+            final ry = (srcY + shiftY).round().clamp(0, height - 1);
+            final bx = (srcX - shiftX).round().clamp(0, width - 1);
+            final by = (srcY - shiftY).round().clamp(0, height - 1);
+
+            r = opticalSource.getPixel(rx, ry).r.toDouble();
+            b = opticalSource.getPixel(bx, by).b.toDouble();
+          }
+        } else {
+          r = pixel.r.toDouble();
+          g = pixel.g.toDouble();
+          b = pixel.b.toDouble();
         }
 
-        // 2. 4x5 Color Grading & White Balance Matrix
+        // STAGE 2: Specular Highlight Halation & Nikon SIC Emerald-Magenta Ghost Flare
+        if (bloom != null) {
+          final normX = x / width;
+          if (filter.halationStrength > 0.04) {
+            final halo = (bloom.sample(normX, normY) * bloom.strength)
+                .clamp(0.0, 1.0);
+            if (halo > 0.002) {
+              final dstR = (r / 255.0).clamp(0.0, 1.0);
+              final dstG = (g / 255.0).clamp(0.0, 1.0);
+              final dstB = (b / 255.0).clamp(0.0, 1.0);
+
+              final srcR = (bloom.tintR * halo).clamp(0.0, 1.0);
+              final srcG = (bloom.tintG * halo).clamp(0.0, 1.0);
+              final srcB = (bloom.tintB * halo).clamp(0.0, 1.0);
+
+              r = (1.0 - (1.0 - dstR) * (1.0 - srcR)) * 255.0;
+              g = (1.0 - (1.0 - dstG) * (1.0 - srcG)) * 255.0;
+              b = (1.0 - (1.0 - dstB) * (1.0 - srcB)) * 255.0;
+            }
+          }
+
+          // Opposite-axis optical ghost flare in emerald/magenta SIC coating tint
+          if (filter.sicFlareStrength > 0.04) {
+            final ghostSample = bloom.sample(1.0 - normX, 1.0 - normY);
+            if (ghostSample > 0.14) {
+              final flare = ((ghostSample - 0.14) * filter.sicFlareStrength * 0.45)
+                  .clamp(0.0, 0.45);
+              // Emerald center shifting subtly toward magenta near outer edge
+              final edgeMix = (distSq * 0.5).clamp(0.0, 1.0);
+              final fR = (0.14 + 0.56 * edgeMix) * flare;
+              final fG = (0.76 - 0.46 * edgeMix) * flare;
+              final fB = (0.54 + 0.34 * edgeMix) * flare;
+
+              final dstR = (r / 255.0).clamp(0.0, 1.0);
+              final dstG = (g / 255.0).clamp(0.0, 1.0);
+              final dstB = (b / 255.0).clamp(0.0, 1.0);
+
+              r = (1.0 - (1.0 - dstR) * (1.0 - fR)) * 255.0;
+              g = (1.0 - (1.0 - dstG) * (1.0 - fG)) * 255.0;
+              b = (1.0 - (1.0 - dstB) * (1.0 - fB)) * 255.0;
+            }
+          }
+        }
+
+        // STAGE 3: Film Chemical Color Matrix + Selective HSL + Tone Curve + Split Toning
         var nr = m[0] * r + m[1] * g + m[2] * b + m[4];
         var ng = m[5] * r + m[6] * g + m[7] * b + m[9];
         var nb = m[10] * r + m[11] * g + m[12] * b + m[14];
 
-        // 3. Selective HSL Adjustment (Green->Emerald, Yellow->Orange, Skin Lum, Calm Blue)
         if (hasSelectiveHsl) {
           final adjusted = applySelectiveHsl(nr, ng, nb, hsl);
           nr = adjusted.$1;
@@ -454,14 +555,12 @@ class ImageProcessor {
           nb = adjusted.$3;
         }
 
-        // 4. Film S-Curve + Faded Black Point + Highlight Compression
         nr = lut[nr.clamp(0.0, 255.0).round()];
         ng = lut[ng.clamp(0.0, 255.0).round()];
         nb = lut[nb.clamp(0.0, 255.0).round()];
 
-        // 5. Split-Toning (shadow tint vs highlight tint)
         final lum = (0.299 * nr + 0.587 * ng + 0.114 * nb) / 255.0;
-        final shadowWeight = (1.0 - lum) * (1.0 - lum) * 0.45;
+        final shadowWeight = (1.0 - lum) * (1.0 - lum) * 0.36;
         final highlightWeight = lum * lum * hStrength;
 
         nr = nr * (1.0 - shadowWeight) + sR * shadowWeight;
@@ -472,35 +571,36 @@ class ImageProcessor {
         ng = ng * (1.0 - highlightWeight) + hG * highlightWeight;
         nb = nb * (1.0 - highlightWeight) + hB * highlightWeight;
 
-        // 6. Red-Channel Highlight Halation via Screen Blend Mode
-        if (bloom != null) {
-          final halo = (bloom.sample(x / width, normY) * bloom.strength)
-              .clamp(0.0, 1.0);
-          if (halo > 0.002) {
-            final dstR = (nr / 255.0).clamp(0.0, 1.0);
-            final dstG = (ng / 255.0).clamp(0.0, 1.0);
-            final dstB = (nb / 255.0).clamp(0.0, 1.0);
-
-            final srcR = (bloom.tintR * halo).clamp(0.0, 1.0);
-            final srcG = (bloom.tintG * halo).clamp(0.0, 1.0);
-            final srcB = (bloom.tintB * halo).clamp(0.0, 1.0);
-
-            nr = (1.0 - (1.0 - dstR) * (1.0 - srcR)) * 255.0;
-            ng = (1.0 - (1.0 - dstG) * (1.0 - srcG)) * 255.0;
-            nb = (1.0 - (1.0 - dstB) * (1.0 - srcB)) * 255.0;
+        // STAGE 4: Optical Vignette, Contax TLA 200 Direct Flash Fall-off, & Light Leak
+        if (filter.directFlashStrength > 0.01) {
+          final flashStr = filter.directFlashStrength;
+          // Crisp on-camera center flash sheen + fast inverse-square background fall-off
+          final centerWeight = (1.0 - (distSq / 0.60)).clamp(0.0, 1.0);
+          final centerBoost = 1.0 + (centerWeight * centerWeight * 0.16 * flashStr);
+          final edgeFalloff = ((distSq - 0.22) / 1.78).clamp(0.0, 1.0);
+          final bgDrop = 1.0 - (edgeFalloff * edgeFalloff * 0.56 * flashStr);
+          final flashGain = centerBoost * bgDrop;
+          nr *= flashGain;
+          ng *= flashGain;
+          nb *= flashGain;
+          // Subtle crisp specular skin/object highlight pop near center
+          if (centerWeight > 0.25 && lum > 0.68) {
+            final spec = (lum - 0.68) * centerWeight * flashStr * 36.0;
+            nr += spec;
+            ng += spec * 0.98;
+            nb += spec * 0.94;
           }
         }
 
-        // 7. Radial Optical Vignette
-        if (vignetteStrength > 0.001 && distSq > 0.28) {
-          final t = ((distSq - 0.28) / 1.72).clamp(0.0, 1.0);
-          final factor = 1.0 - (t * t * vignetteStrength * 0.92);
+        if (vignetteStrength > 0.001 && distSq > 0.08) {
+          final t = ((distSq - 0.08) / 1.92).clamp(0.0, 1.0);
+          final smoothFalloff = t * t * (3.0 - 2.0 * t);
+          final factor = 1.0 - (smoothFalloff * vignetteStrength * 0.90);
           nr *= factor;
           ng *= factor;
           nb *= factor;
         }
 
-        // 8. Organic Multi-Band 35mm Film Light Leak
         if (leakStrength > 0.001) {
           final normX = x / width;
           final band1 = ((normX - 0.64) / 0.36).clamp(0.0, 1.0);
@@ -517,15 +617,17 @@ class ImageProcessor {
           nb += 14.0 * leak1 + 26.0 * cornerBurn;
         }
 
-        // 9. Midtone-Weighted Organic Film Grain
+        // STAGE 5: Monochromatic Organic Film Grain (concentrated in midtones & shadows)
         if (grainBase > 0.01) {
           seed = (seed * 1664525 + 1013904223) & 0x7FFFFFFF;
           final rawNoise = (seed / 0x7FFFFFFF) * 2.0 - 1.0;
-          final midtoneWeight = 0.22 + 0.78 * (4.0 * lum * (1.0 - lum));
-          final grain = rawNoise * grainBase * midtoneWeight;
-          nr += grain * 1.03;
-          ng += grain;
-          nb += grain * 0.95;
+          // Peaks in midtones & shadows, tapers gently out in bright highlights.
+          final highlightRollOff = (1.0 - lum * lum).clamp(0.08, 1.0);
+          final midtoneBoost = 0.45 + 0.55 * (4.0 * lum * (1.0 - lum));
+          final monoGrain = rawNoise * grainBase * highlightRollOff * midtoneBoost;
+          nr += monoGrain;
+          ng += monoGrain;
+          nb += monoGrain;
         }
 
         pixel
@@ -536,6 +638,7 @@ class ImageProcessor {
     }
   }
 
+  /// STAGE 6: Classic #FF5A1F glowing LED 90s quartz date stamp.
   static void _drawRetroDateStamp(img.Image image, DateTime capturedAt) {
     final year = (capturedAt.year % 100).toString().padLeft(2, '0');
     final month = capturedAt.month.toString().padLeft(2, '0');
@@ -558,7 +661,7 @@ class ImageProcessor {
         font: font,
         x: x + offset.$1,
         y: y + offset.$2,
-        color: img.ColorRgb8(185, 38, 6),
+        color: img.ColorRgb8(180, 32, 8),
       );
     }
     img.drawString(
@@ -567,7 +670,7 @@ class ImageProcessor {
       font: font,
       x: x,
       y: y,
-      color: img.ColorRgb8(255, 138, 42),
+      color: img.ColorRgb8(255, 90, 31),
     );
   }
 

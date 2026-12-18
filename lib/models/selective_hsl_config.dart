@@ -6,8 +6,12 @@ class SelectiveHslConfig extends Equatable {
     this.greenHueShiftDeg = 0.0,
     this.greenSaturationScale = 1.0,
     this.yellowHueShiftDeg = 0.0,
+    this.redToOrangeHueShiftDeg = 0.0,
+    this.orangeSaturationScale = 1.0,
     this.orangeLuminanceBoost = 0.0,
+    this.blueHueShiftDeg = 0.0,
     this.blueSaturationScale = 1.0,
+    this.vibranceBoost = 0.0,
   });
 
   /// Authentic Leica M6 moody/gloomy film negative HSL profile:
@@ -36,25 +40,73 @@ class SelectiveHslConfig extends Equatable {
     blueSaturationScale: 0.92,
   );
 
+  /// Canon EOS 300 2000s consumer lab film HSL profile:
+  /// - Subtle Vibrance (+10%) while calming digital blues (-18%) and foliage greens (-22%)
+  /// - Skin tones (Red/Orange): +3° toward warm orange, +5% luminance
+  static const SelectiveHslConfig canonEos300 = SelectiveHslConfig(
+    greenHueShiftDeg: 8.0,
+    greenSaturationScale: 0.78,
+    yellowHueShiftDeg: -6.0,
+    redToOrangeHueShiftDeg: 3.0,
+    orangeLuminanceBoost: 0.05,
+    blueSaturationScale: 0.82,
+    vibranceBoost: 0.10,
+  );
+
+  /// Nikon FM2n + Nikkor AI-S SIC coating HSL profile:
+  /// - Greens & Blues shifted slightly toward classic Japanese film cyan/teal
+  /// - Rich solid primary saturation (+4%)
+  static const SelectiveHslConfig nikonFm2n = SelectiveHslConfig(
+    greenHueShiftDeg: 8.0,
+    greenSaturationScale: 1.03,
+    blueHueShiftDeg: -6.0,
+    blueSaturationScale: 1.04,
+    vibranceBoost: 0.04,
+  );
+
+  /// Contax G2 + Carl Zeiss T* HSL profile:
+  /// - Rich, authoritative primary saturation (especially deep Reds & Blues)
+  /// - Protected luminous skin tones (Hue +2°, Sat -5%, Lum +8%)
+  static const SelectiveHslConfig contaxG2 = SelectiveHslConfig(
+    redToOrangeHueShiftDeg: 2.0,
+    orangeSaturationScale: 0.95,
+    orangeLuminanceBoost: 0.08,
+    blueSaturationScale: 1.14,
+    greenSaturationScale: 1.06,
+    vibranceBoost: 0.08,
+  );
+
   final double greenHueShiftDeg;
   final double greenSaturationScale;
   final double yellowHueShiftDeg;
+  final double redToOrangeHueShiftDeg;
+  final double orangeSaturationScale;
   final double orangeLuminanceBoost;
+  final double blueHueShiftDeg;
   final double blueSaturationScale;
+  final double vibranceBoost;
 
   bool get isIdentity =>
       greenHueShiftDeg == 0.0 &&
       greenSaturationScale == 1.0 &&
       yellowHueShiftDeg == 0.0 &&
+      redToOrangeHueShiftDeg == 0.0 &&
+      orangeSaturationScale == 1.0 &&
       orangeLuminanceBoost == 0.0 &&
-      blueSaturationScale == 1.0;
+      blueHueShiftDeg == 0.0 &&
+      blueSaturationScale == 1.0 &&
+      vibranceBoost == 0.0;
 
   @override
   List<Object?> get props => [
         greenHueShiftDeg,
         greenSaturationScale,
         yellowHueShiftDeg,
+        redToOrangeHueShiftDeg,
+        orangeSaturationScale,
         orangeLuminanceBoost,
+        blueHueShiftDeg,
         blueSaturationScale,
+        vibranceBoost,
       ];
 }

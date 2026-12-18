@@ -124,5 +124,134 @@ void main() {
         expect(img.decodeImage(out), isNotNull);
       }
     });
+    test('Canon EOS 300 tone curve, vignette, barrel distortion, and presets match spec', () {
+      final config = FilterConfig.fromGear(
+        camera: VintagePresets.canonEos300,
+        lens: VintagePresets.canonEos300.defaultLens, // EF 28-90mm (28mm)
+        film: VintagePresets.eos300Gold,
+        showDateStamp: true,
+      );
+
+      final lut = ImageProcessor.buildToneLut(config);
+      // Black point lifted 12–18 (0–255), Highlight roll-off 240–245 (0–255)
+      expect(lut[0], inInclusiveRange(12.0, 18.0));
+      expect(lut[255], inInclusiveRange(240.0, 245.0));
+      // Vignette 15%–25%, Barrel distortion +1%–2%
+      expect(config.vignetteIntensity, inInclusiveRange(0.15, 0.25));
+      expect(config.barrelDistortion, inInclusiveRange(0.01, 0.02));
+      expect(config.shadowTintValue, 0xFF1A2E2B);
+      expect(config.highlightTintValue, 0xFFFFF3D6);
+
+      // Process both EOS 300 Gold & Fuji C200 cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 360);
+      for (final film in VintagePresets.canonEos300Films) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.canonEos300,
+          lens: VintagePresets.canonEos300.defaultLens,
+          film: film,
+          showDateStamp: true,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        final decoded = img.decodeImage(out);
+        expect(decoded, isNotNull);
+        expect(decoded!.width / decoded.height, closeTo(2 / 3, 0.02));
+      }
+    });
+
+    test('Nikon FM2n tone curve, clarity, vignette, Y48 B&W mixer, and presets match spec', () {
+      final colorConfig = FilterConfig.fromGear(
+        camera: VintagePresets.nikonFm2n,
+        lens: VintagePresets.nikonFm2n.defaultLens, // Nikkor 50mm f/1.4 AI-S
+        film: VintagePresets.fm2nColor,
+        showDateStamp: VintagePresets.nikonFm2n.defaultDateStamp,
+      );
+
+      final lut = ImageProcessor.buildToneLut(colorConfig);
+      // Black point deep 4–8 (0–255), Highlight crisp 248–252 (0–255)
+      expect(lut[0], inInclusiveRange(4.0, 8.0));
+      expect(lut[255], inInclusiveRange(248.0, 252.0));
+      // Vignette -20% to -30%, clarity > 0, minimal CA, no date stamp
+      expect(colorConfig.vignetteIntensity, inInclusiveRange(0.20, 0.30));
+      expect(colorConfig.clarityBoost, greaterThan(0.0));
+      expect(colorConfig.softness, 0.0);
+      expect(colorConfig.chromaticAberration, lessThan(0.05));
+      expect(colorConfig.showDateStamp, isFalse);
+      expect(colorConfig.shadowTintValue, 0xFF16202A);
+      expect(colorConfig.highlightTintValue, 0xFFFAF8F2);
+
+      // Verify FM2n B&W Y48 exact channel mixer: 45% R, 40% G, 15% B
+      final bwMatrix = VintagePresets.fm2nBwY48.colorMatrix;
+      expect(bwMatrix[0], 0.45);
+      expect(bwMatrix[1], 0.40);
+      expect(bwMatrix[2], 0.15);
+
+      // Process both FM2n Color & FM2n B&W Y48 cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 360);
+      for (final film in VintagePresets.nikonFm2nFilms) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.nikonFm2n,
+          lens: VintagePresets.nikonFm2n.defaultLens,
+          film: film,
+          showDateStamp: false,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        expect(img.decodeImage(out), isNotNull);
+      }
+    });
+
+    test('Contax G2 Zeiss 3D Pop, zero CA, Biogon vignette, and TLA 200 Flash match spec', () {
+      final planarConfig = FilterConfig.fromGear(
+        camera: VintagePresets.contaxG2,
+        lens: VintagePresets.contaxG2.defaultLens, // 45mm Planar
+        film: VintagePresets.g2ZeissPop,
+        showDateStamp: VintagePresets.contaxG2.defaultDateStamp,
+      );
+      final biogon28Config = FilterConfig.fromGear(
+        camera: VintagePresets.contaxG2,
+        lens: VintagePresets.contaxG2.availableLenses[1], // 28mm Biogon
+        film: VintagePresets.g2DirectFlash,
+        showDateStamp: false,
+      );
+
+      final lut = ImageProcessor.buildToneLut(planarConfig);
+      // Black point clean deep 2–5 (0–255), Highlight luminous 250–254 (0–255)
+      expect(lut[0], inInclusiveRange(2.0, 5.0));
+      expect(lut[255], inInclusiveRange(250.0, 254.0));
+      // Vignette -25% to -35%, high 3D Pop clarity, zero CA, no date stamp
+      expect(planarConfig.vignetteIntensity, inInclusiveRange(0.25, 0.35));
+      expect(biogon28Config.vignetteIntensity, inInclusiveRange(0.25, 0.35));
+      expect(planarConfig.chromaticAberration, 0.0);
+      expect(biogon28Config.chromaticAberration, 0.0);
+      expect(planarConfig.clarityBoost, greaterThanOrEqualTo(0.20));
+      expect(planarConfig.showDateStamp, isFalse);
+      expect(planarConfig.shadowTintValue, 0xFF1E1A18);
+      expect(planarConfig.highlightTintValue, 0xFFFFF7E8);
+      expect(biogon28Config.directFlashStrength, greaterThan(0.5));
+
+      // Process both G2 Zeiss T* and G2 TLA 200 Flash cleanly end-to-end
+      final input = createDummyPortraitJpeg(width: 240, height: 360);
+      for (final film in VintagePresets.contaxG2Films) {
+        final f = FilterConfig.fromGear(
+          camera: VintagePresets.contaxG2,
+          lens: VintagePresets.contaxG2.defaultLens,
+          film: film,
+          showDateStamp: false,
+        );
+        final out = ImageProcessor.processBytes(
+          bytes: input,
+          filter: f,
+          capturedAt: DateTime(2026, 12, 18),
+        );
+        expect(img.decodeImage(out), isNotNull);
+      }
+    });
   });
 }

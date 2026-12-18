@@ -190,20 +190,32 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                     ),
                   ),
 
-                  // 4. Radial Optical Vignette
-                  if (filter.vignetteIntensity > 0.01)
+                  // 4. Radial Optical Vignette + optional Contax TLA 200 Direct Flash fall-off
+                  if (filter.vignetteIntensity > 0.01 ||
+                      filter.directFlashStrength > 0.01)
                     IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: RadialGradient(
-                            radius: 0.90,
+                            radius:
+                                filter.directFlashStrength > 0.01 ? 0.82 : 0.90,
                             colors: [
+                              if (filter.directFlashStrength > 0.01)
+                                Colors.white.withValues(
+                                  alpha: filter.directFlashStrength * 0.12,
+                                )
+                              else
+                                Colors.transparent,
                               Colors.transparent,
                               Colors.black.withValues(
-                                alpha: filter.vignetteIntensity * 0.85,
+                                alpha: ((filter.vignetteIntensity * 0.85) +
+                                        (filter.directFlashStrength * 0.35))
+                                    .clamp(0.0, 0.92),
                               ),
                             ],
-                            stops: const [0.48, 1.0],
+                            stops: filter.directFlashStrength > 0.01
+                                ? const [0.0, 0.36, 1.0]
+                                : const [0.0, 0.48, 1.0],
                           ),
                         ),
                       ),
@@ -601,7 +613,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
             fontSize: 14.5,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.6,
-            color: Color(0xFFFF822E),
+            color: Color(0xFFFF5A1F),
             shadows: [
               Shadow(
                 color: Color(0xEEFF3D00),

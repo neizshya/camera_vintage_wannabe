@@ -152,6 +152,7 @@ void main() {
         CameraState.initial().copyWith(
           selectedCamera: VintagePresets.olympusMjuII,
           selectedLens: VintagePresets.olympusMjuII.defaultLens,
+          selectedFilm: VintagePresets.kodakGold200,
           isDateStampEnabled: true,
         ),
       ],
@@ -233,7 +234,7 @@ void main() {
             filePath: '/tmp/vintage_1.jpg',
             cameraName: VintagePresets.canonEos300.name,
             lensName: VintagePresets.canonEos300.defaultLens.name,
-            filmName: VintagePresets.kodakGold200.name,
+            filmName: VintagePresets.eos300Gold.name,
             capturedAt: DateTime(2026, 12, 17, 18, 45),
             savedToGallery: true,
           ),
@@ -246,7 +247,7 @@ void main() {
             rawSourcePath: '/tmp/raw.jpg',
             camera: VintagePresets.canonEos300,
             lens: VintagePresets.canonEos300.defaultLens,
-            film: VintagePresets.kodakGold200,
+            film: VintagePresets.eos300Gold,
             capturedAt: DateTime(2026, 12, 17, 18, 45),
           ),
         ).called(1);
@@ -385,6 +386,46 @@ void main() {
         expect(
           bloc.state.availableFilms.take(3).toList(),
           VintagePresets.leicaM6Films,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Nikon FM2n auto-loads FM2n Color and exposes FM2n Color & B&W Y48 at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.nikonFm2n)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.nikonFm2n,
+          selectedLens: VintagePresets.nikonFm2n.defaultLens,
+          selectedFilm: VintagePresets.fm2nColor,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.nikonFm2nFilms,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Contax G2 auto-loads G2 Zeiss T* and exposes G2 Zeiss T* & G2 TLA 200 at front',
+      build: buildBloc,
+      act: (bloc) => bloc.add(const VintageCameraSelected(VintagePresets.contaxG2)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          selectedCamera: VintagePresets.contaxG2,
+          selectedLens: VintagePresets.contaxG2.defaultLens,
+          selectedFilm: VintagePresets.g2ZeissPop,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.contaxG2Films,
         );
       },
     );

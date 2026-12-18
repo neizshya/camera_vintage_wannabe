@@ -49,7 +49,7 @@ class CameraState extends Equatable {
       videoFps: VideoFps.fps30,
       selectedCamera: defaultCamera,
       selectedLens: defaultCamera.defaultLens,
-      selectedFilm: VintagePresets.kodakGold200,
+      selectedFilm: VintagePresets.eos300Gold,
       isDateStampEnabled: defaultCamera.defaultDateStamp,
       flashMode: FlashMode.off,
     );
@@ -82,6 +82,24 @@ class CameraState extends Equatable {
 
   List<FilmStock> get availableFilms {
     if (isVideoMode) return VintagePresets.videoFilms;
+    if (selectedCamera.id == VintagePresets.canonEos300.id) {
+      return const <FilmStock>[
+        ...VintagePresets.canonEos300Films,
+        ...VintagePresets.films,
+      ];
+    }
+    if (selectedCamera.id == VintagePresets.nikonFm2n.id) {
+      return const <FilmStock>[
+        ...VintagePresets.nikonFm2nFilms,
+        ...VintagePresets.films,
+      ];
+    }
+    if (selectedCamera.id == VintagePresets.contaxG2.id) {
+      return const <FilmStock>[
+        ...VintagePresets.contaxG2Films,
+        ...VintagePresets.films,
+      ];
+    }
     if (selectedCamera.id == VintagePresets.leicaM6.id) {
       return const <FilmStock>[
         ...VintagePresets.leicaM6Films,
