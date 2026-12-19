@@ -269,11 +269,17 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let grainIntensity = (args["grainIntensity"] as? Double) ?? 0.28
     let lightLeakIntensity = (args["lightLeakIntensity"] as? Double) ?? 0.0
     let scanlineIntensity = (args["scanlineIntensity"] as? Double) ?? 0.0
+    let softness = (args["softness"] as? Double) ?? 0.0
+    let halationStrength = (args["halationStrength"] as? Double) ?? 0.0
+    let chromaBleedIntensity = (args["chromaBleedIntensity"] as? Double) ?? 0.0
+    let tapeGlitchIntensity = (args["tapeGlitchIntensity"] as? Double) ?? 0.0
+    let useSonyOsd = (args["useSonyOsd"] as? Bool) ?? false
     let portraitAspectRatio = (args["portraitAspectRatio"] as? Double) ?? 0.75
     let targetShortEdge = CGFloat((args["targetShortEdge"] as? Int) ?? 1080)
     let targetFps = max(15, min(60, (args["targetFps"] as? Int) ?? 30))
     let showDateStamp = (args["showDateStamp"] as? Bool) ?? false
     let dateStampText = (args["dateStampText"] as? String) ?? ""
+    let sonyOsdDateTime = (args["sonyOsdDateTime"] as? String) ?? dateStampText
     let cameraMake = (args["cameraMake"] as? String) ?? "Vintage"
     let cameraModel = (args["cameraModel"] as? String) ?? "Camcorder"
     let lensModel = (args["lensModel"] as? String) ?? "Standard"
@@ -313,9 +319,17 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let lightLeakOverlay = lightLeakIntensity > 0.02
       ? makeLightLeakOverlay(size: outputRect.size, intensity: lightLeakIntensity)
       : nil
-    let dateOverlay = (showDateStamp && !dateStampText.isEmpty)
-      ? makeDateStampOverlay(size: outputRect.size, text: dateStampText)
-      : nil
+    let dateOverlay: CIImage?
+    if useSonyOsd {
+      dateOverlay = makeSonyOsdOverlay(
+        size: outputRect.size,
+        dateTimeText: showDateStamp ? sonyOsdDateTime : nil
+      )
+    } else if showDateStamp && !dateStampText.isEmpty {
+      dateOverlay = makeDateStampOverlay(size: outputRect.size, text: dateStampText)
+    } else {
+      dateOverlay = nil
+    }
 
     let composition = AVMutableVideoComposition(asset: asset) { request in
       let src = request.sourceImage
@@ -351,6 +365,69 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       image = image
         .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
         .cropped(to: outputRect)
+
+      // 1B. Analog 400 TVL Softness & subtle analog video edge enhancement (Hi8 / VHS)
+      if softness > 0.14,
+         let blur = CIFilter(name: "CIGaussianBlur") {
+        let blurRadius = max(0.7, min(2.2, softness * 2.6 * Double(outW / 1080.0)))
+        blur.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+        blur.setValue(blurRadius, forKey: kCIInputRadiusKey)
+        if let softOut = blur.outputImage?.cropped(to: outputRect) {
+          image = softOut
+        }
+        if chromaBleedIntensity > 0.10,
+           let unsharp = CIFilter(name: "CIUnsharpMask") {
+          unsharp.setValue(image, forKey: kCIInputImageKey)
+          unsharp.setValue(2.2, forKey: kCIInputRadiusKey)
+          unsharp.setValue(0.28, forKey: kCIInputIntensityKey)
+          if let edged = unsharp.outputImage?.cropped(to: outputRect) {
+            image = edged
+          }
+        }
+      }
+
+      // 1C. Composite Red/Orange Chroma Bleeding (Hi8 / 8mm analog tape)
+      if chromaBleedIntensity > 0.05,
+         let warmExtract = CIFilter(name: "CIColorMatrix"),
+         let bleedBlur = CIFilter(name: "CIGaussianBlur"),
+         let bleedBlend = CIFilter(name: "CILightenBlendMode") {
+        let bleedShiftX = max(2.5, outW * 0.0045)
+        warmExtract.setValue(image, forKey: kCIInputImageKey)
+        warmExtract.setValue(CIVector(x: 1.0, y: 0.0, z: 0.0, w: 0), forKey: "inputRVector")
+        warmExtract.setValue(CIVector(x: 0.0, y: 0.32, z: 0.0, w: 0), forKey: "inputGVector")
+        warmExtract.setValue(CIVector(x: 0.0, y: 0.0, z: 0.05, w: 0), forKey: "inputBVector")
+        warmExtract.setValue(
+          CIVector(x: 0, y: 0, z: 0, w: min(0.38, chromaBleedIntensity * 0.42)),
+          forKey: "inputAVector"
+        )
+        if let warmOnly = warmExtract.outputImage {
+          bleedBlur.setValue(
+            warmOnly
+              .clampedToExtent()
+              .transformed(by: CGAffineTransform(translationX: bleedShiftX, y: 0)),
+            forKey: kCIInputImageKey
+          )
+          bleedBlur.setValue(max(2.5, outW * 0.0035), forKey: kCIInputRadiusKey)
+          if let bled = bleedBlur.outputImage?.cropped(to: outputRect) {
+            bleedBlend.setValue(bled, forKey: kCIInputImageKey)
+            bleedBlend.setValue(image, forKey: kCIInputBackgroundImageKey)
+            if let out = bleedBlend.outputImage?.cropped(to: outputRect) {
+              image = out
+            }
+          }
+        }
+      }
+
+      // 1D. CCD Highlight Blooming / Halation (streetlights, sunlight, screens)
+      if halationStrength > 0.08,
+         let bloom = CIFilter(name: "CIBloom") {
+        bloom.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+        bloom.setValue(max(8.0, outW * 0.014), forKey: kCIInputRadiusKey)
+        bloom.setValue(min(0.85, halationStrength * 1.15), forKey: kCIInputIntensityKey)
+        if let bloomed = bloom.outputImage?.cropped(to: outputRect) {
+          image = bloomed
+        }
+      }
 
       // 2. 4x5 Vintage Color Matrix
       if let matrixFilter = CIFilter(name: "CIColorMatrix") {
@@ -401,27 +478,34 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         }
       }
 
-      // 6. Animated Organic Film Grain (shifts per frame timestamp)
+      // 6. Animated Film Grain or Dynamic Low-Light Chroma Noise (Hi8 / VHS)
+      let t = request.compositionTime.seconds
       if grainIntensity > 0.03,
          let noiseGen = CIFilter(name: "CIRandomGenerator")?.outputImage,
          let alphaAdjust = CIFilter(name: "CIColorMatrix"),
          let grainBlend = CIFilter(name: "CISoftLightBlendMode") {
-        let t = request.compositionTime.seconds
         let shiftX = CGFloat((t * 317.0).truncatingRemainder(dividingBy: 500.0))
         let shiftY = CGFloat((t * 193.0).truncatingRemainder(dividingBy: 500.0))
         let movedNoise = noiseGen
           .transformed(by: CGAffineTransform(translationX: shiftX, y: shiftY))
           .cropped(to: outputRect)
 
-        let grainAlpha = min(0.24, grainIntensity * 0.30)
+        let grainAlpha = min(0.28, grainIntensity * 0.34)
         alphaAdjust.setValue(movedNoise, forKey: kCIInputImageKey)
-        alphaAdjust.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputRVector")
-        alphaAdjust.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputGVector")
-        alphaAdjust.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputBVector")
+        if chromaBleedIntensity > 0.10 {
+          // Dynamic RGB chroma speckle noise for Hi8/VHS low-light character
+          alphaAdjust.setValue(CIVector(x: 0.62, y: 0.22, z: 0.16, w: 0), forKey: "inputRVector")
+          alphaAdjust.setValue(CIVector(x: 0.20, y: 0.56, z: 0.24, w: 0), forKey: "inputGVector")
+          alphaAdjust.setValue(CIVector(x: 0.18, y: 0.22, z: 0.60, w: 0), forKey: "inputBVector")
+        } else {
+          alphaAdjust.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputRVector")
+          alphaAdjust.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputGVector")
+          alphaAdjust.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputBVector")
+        }
         alphaAdjust.setValue(CIVector(x: 0, y: 0, z: 0, w: grainAlpha), forKey: "inputAVector")
 
-        if let monoGrain = alphaAdjust.outputImage {
-          grainBlend.setValue(monoGrain, forKey: kCIInputImageKey)
+        if let styledGrain = alphaAdjust.outputImage {
+          grainBlend.setValue(styledGrain, forKey: kCIInputImageKey)
           grainBlend.setValue(image, forKey: kCIInputBackgroundImageKey)
           if let out = grainBlend.outputImage {
             image = out.cropped(to: outputRect)
@@ -429,12 +513,55 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         }
       }
 
-      // 7. Pre-rendered Light Leak, VHS/Hi8 Scanlines, and 90s Camcorder Date Stamp
+      // 6B. Occasional 8mm Magnetic Tape Tracking Glitches (thin static bar + horizontal jitter)
+      if tapeGlitchIntensity > 0.05 {
+        let cyclePeriod = tapeGlitchIntensity > 0.45 ? 2.1 : 3.4
+        let phase = t.truncatingRemainder(dividingBy: cyclePeriod)
+        let burstDuration = 0.14 + tapeGlitchIntensity * 0.08
+        if phase < burstDuration,
+           let noiseGen = CIFilter(name: "CIRandomGenerator")?.outputImage,
+           let alphaMat = CIFilter(name: "CIColorMatrix") {
+          let cycleIndex = floor(t / cyclePeriod)
+          let bandNormY = CGFloat((cycleIndex * 0.37 + phase * 1.4).truncatingRemainder(dividingBy: 0.85))
+          let bandH = max(8.0, outH * CGFloat(0.012 + tapeGlitchIntensity * 0.014))
+          let bandY = max(0, min(outH - bandH, bandNormY * outH))
+          let glitchRect = CGRect(x: 0, y: bandY, width: outW, height: bandH)
+
+          // Slight horizontal tracking pull on the glitch band
+          let jitterX = CGFloat(((Int(t * 60) % 2 == 0) ? 1.0 : -1.0) * (4.0 + tapeGlitchIntensity * 8.0))
+          let shiftedStrip = image
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: jitterX, y: 0))
+            .cropped(to: glitchRect)
+          image = shiftedStrip.composited(over: image).cropped(to: outputRect)
+
+          let staticStrip = noiseGen
+            .transformed(by: CGAffineTransform(translationX: CGFloat(t * 421.0), y: CGFloat(t * 179.0)))
+            .cropped(to: glitchRect)
+          alphaMat.setValue(staticStrip, forKey: kCIInputImageKey)
+          alphaMat.setValue(CIVector(x: 0.75, y: 0.15, z: 0.10, w: 0), forKey: "inputRVector")
+          alphaMat.setValue(CIVector(x: 0.15, y: 0.75, z: 0.10, w: 0), forKey: "inputGVector")
+          alphaMat.setValue(CIVector(x: 0.10, y: 0.15, z: 0.75, w: 0), forKey: "inputBVector")
+          alphaMat.setValue(
+            CIVector(x: 0, y: 0, z: 0, w: min(0.55, 0.25 + tapeGlitchIntensity * 0.42)),
+            forKey: "inputAVector"
+          )
+          if let staticBar = alphaMat.outputImage {
+            image = staticBar.composited(over: image).cropped(to: outputRect)
+          }
+        }
+      }
+
+      // 7. Pre-rendered Light Leak, 480i Interlaced Scanlines (alternating fields), & OSD/Date Stamp
       if let leak = lightLeakOverlay {
         image = leak.composited(over: image).cropped(to: outputRect)
       }
       if let scanlines = scanlineOverlay {
-        image = scanlines.composited(over: image).cropped(to: outputRect)
+        let isOddField = Int((t * Double(targetFps)).rounded()) % 2 == 1
+        let fieldLines = isOddField
+          ? scanlines.transformed(by: CGAffineTransform(translationX: 0, y: 1.5)).cropped(to: outputRect)
+          : scanlines
+        image = fieldLines.composited(over: image).cropped(to: outputRect)
       }
       if let stamp = dateOverlay {
         image = stamp.composited(over: image).cropped(to: outputRect)
@@ -548,6 +675,76 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
           end: CGPoint(x: size.width, y: size.height / 2),
           options: []
         )
+      }
+    }
+    return CIImage(image: uiImage)
+  }
+
+  /// Authentic 1990s Sony Handycam Hi8 pixel OSD (white/green SP Hi8, battery bar, date/time).
+  private func makeSonyOsdOverlay(size: CGSize, dateTimeText: String?) -> CIImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let uiImage = renderer.image { ctx in
+      let cg = ctx.cgContext
+      let margin = size.width * 0.045
+      let fontSize = max(22.0, size.width * 0.032)
+      let font = UIFont(name: "Courier-Bold", size: fontSize)
+        ?? UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
+
+      let pixelShadow = NSShadow()
+      pixelShadow.shadowColor = UIColor.black.withAlphaComponent(0.92)
+      pixelShadow.shadowOffset = CGSize(width: 2.0, height: 2.0)
+      pixelShadow.shadowBlurRadius = 1.5
+
+      let whiteAttrs: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: UIColor(red: 0.95, green: 0.97, blue: 0.94, alpha: 0.96),
+        .shadow: pixelShadow,
+      ]
+      let greenAttrs: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: UIColor(red: 0.43, green: 0.91, blue: 0.72, alpha: 0.96),
+        .shadow: pixelShadow,
+      ]
+
+      // Top-left: "SP  Hi8"
+      let spText = NSAttributedString(string: "SP ", attributes: whiteAttrs)
+      let hi8Text = NSAttributedString(string: "Hi8", attributes: greenAttrs)
+      spText.draw(at: CGPoint(x: margin, y: margin))
+      hi8Text.draw(at: CGPoint(x: margin + spText.size().width, y: margin))
+
+      // Top-right: Pixel battery icon + "90MIN"
+      let minText = NSAttributedString(string: "90MIN", attributes: whiteAttrs)
+      let minSize = minText.size()
+      let minOrigin = CGPoint(x: size.width - minSize.width - margin, y: margin)
+      minText.draw(at: minOrigin)
+
+      let batH = fontSize * 0.62
+      let batW = batH * 2.1
+      let batX = minOrigin.x - batW - fontSize * 0.45
+      let batY = margin + (minSize.height - batH) * 0.5
+      cg.setStrokeColor(UIColor(red: 0.95, green: 0.97, blue: 0.94, alpha: 0.96).cgColor)
+      cg.setLineWidth(max(2.0, fontSize * 0.08))
+      cg.stroke(CGRect(x: batX, y: batY, width: batW, height: batH))
+      cg.setFillColor(UIColor(red: 0.95, green: 0.97, blue: 0.94, alpha: 0.96).cgColor)
+      cg.fill(CGRect(x: batX + batW, y: batY + batH * 0.25, width: fontSize * 0.14, height: batH * 0.5))
+
+      let segGap = max(2.0, batW * 0.06)
+      let segW = (batW - segGap * 5) / 4.0
+      cg.setFillColor(UIColor(red: 0.43, green: 0.91, blue: 0.72, alpha: 0.96).cgColor)
+      for i in 0..<4 {
+        let sx = batX + segGap + CGFloat(i) * (segW + segGap)
+        cg.fill(CGRect(x: sx, y: batY + segGap, width: segW, height: batH - segGap * 2))
+      }
+
+      // Bottom-left: Classic Sony date & time stamp
+      if let stamp = dateTimeText, !stamp.isEmpty {
+        let attrStamp = NSAttributedString(string: stamp, attributes: whiteAttrs)
+        let stampSize = attrStamp.size()
+        let stampOrigin = CGPoint(x: margin, y: size.height - stampSize.height - margin)
+        attrStamp.draw(at: stampOrigin)
       }
     }
     return CIImage(image: uiImage)

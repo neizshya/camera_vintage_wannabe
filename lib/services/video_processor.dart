@@ -36,6 +36,17 @@ class VideoProcessor {
     final dd = recordedAt.day.toString().padLeft(2, '0');
     final dateStampText = "'$yy $mm $dd";
 
+    const months = <String>[
+      'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+      'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+    ];
+    final monthLabel = months[(recordedAt.month - 1).clamp(0, 11)];
+    final hour12 = recordedAt.hour % 12 == 0 ? 12 : recordedAt.hour % 12;
+    final amPm = recordedAt.hour >= 12 ? 'PM' : 'AM';
+    final minStr = recordedAt.minute.toString().padLeft(2, '0');
+    final sonyOsdDateTime =
+        '$monthLabel $dd ${recordedAt.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm';
+
     try {
       final renderedPath = await _channel.invokeMethod<String>(
         'renderVintageVideo',
@@ -51,11 +62,17 @@ class VideoProcessor {
           'grainIntensity': filter.grainIntensity,
           'lightLeakIntensity': filter.lightLeakIntensity,
           'scanlineIntensity': filter.scanlineIntensity,
+          'softness': filter.softness,
+          'halationStrength': filter.halationStrength,
+          'chromaBleedIntensity': filter.chromaBleedIntensity,
+          'tapeGlitchIntensity': filter.tapeGlitchIntensity,
+          'useSonyOsd': filter.useSonyOsd,
           'portraitAspectRatio': filter.portraitAspectRatio,
           'targetShortEdge': resolution.shortEdge,
           'targetFps': fps.value,
           'showDateStamp': filter.showDateStamp,
           'dateStampText': dateStampText,
+          'sonyOsdDateTime': sonyOsdDateTime,
           'cameraMake': camera.make,
           'cameraModel': camera.name,
           'lensModel': lens.name,

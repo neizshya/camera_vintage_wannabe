@@ -70,6 +70,28 @@ void main() {
       find.text('Canon EOS 300 • 28mm • EOS 300 Gold'),
       findsOneWidget,
     );
+    // Dial tabs show active body, lens, and film names instead of item counts.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('gear_tab_camera')),
+        matching: find.text('Canon EOS 300'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('gear_tab_lens')),
+        matching: find.text('EF 28-90mm (28mm)'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('gear_tab_film')),
+        matching: find.text('EOS 300 Gold'),
+      ),
+      findsOneWidget,
+    );
 
     // Switch camera to Contax G2.
     await tester.tap(find.byKey(const ValueKey('camera_card_contax_g2')));
@@ -80,12 +102,19 @@ void main() {
       find.text('Contax G2 • 45mm • G2 Zeiss T*'),
       findsOneWidget,
     );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('gear_tab_lens')),
+        matching: find.text('45mm Planar'),
+      ),
+      findsOneWidget,
+    );
 
     // Open Lens tab and verify Contax G2 lenses appear (and not Canon EF lenses).
     await tester.tap(find.byKey(const ValueKey('gear_tab_lens')));
     await tester.pumpAndSettle();
 
-    expect(find.text('45mm Planar'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lens_card_zeiss_45_planar')), findsOneWidget);
     expect(find.text('28mm Biogon'), findsOneWidget);
     expect(find.text('EF 28-90mm (28mm)'), findsNothing);
 

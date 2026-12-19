@@ -353,11 +353,15 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
-                  // 9. Retro Quartz Date Stamp preview
-                  if (filter.showDateStamp) _buildDateStamp(),
+                  // 9. Retro Quartz Date Stamp or Sony Handycam Pixel OSD preview
+                  if (filter.useSonyOsd)
+                    _buildSonyOsdOverlay()
+                  else if (filter.showDateStamp)
+                    _buildDateStamp(),
 
-                  // 10. Live 90s Camcorder Recording HUD
-                  if (widget.status == CameraStatus.recording)
+                  // 10. Live 90s Camcorder Recording HUD (non-Sony camcorders)
+                  if (widget.status == CameraStatus.recording &&
+                      !filter.useSonyOsd)
                     _buildRecordingHud(),
 
                   // 11. Retro Tap-to-Focus AF Bracket
@@ -673,6 +677,187 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  /// Classic 1990s Sony Handycam Hi8 pixel OSD (white/green SP, STBY/REC, battery bar, date/time).
+  Widget _buildSonyOsdOverlay() {
+    final now = DateTime.now();
+    const months = <String>[
+      'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+      'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+    ];
+    final monthStr = months[(now.month - 1).clamp(0, 11)];
+    final dayStr = now.day.toString().padLeft(2, '0');
+    final hour12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    final amPm = now.hour >= 12 ? 'PM' : 'AM';
+    final minStr = now.minute.toString().padLeft(2, '0');
+
+    final isRec = widget.status == CameraStatus.recording;
+    final elapsed = (isRec && widget.recordingStartedAt != null)
+        ? DateTime.now().difference(widget.recordingStartedAt!)
+        : Duration.zero;
+    final mins = elapsed.inMinutes.toString().padLeft(2, '0');
+    final secs = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+
+    const pixelShadow = <Shadow>[
+      Shadow(color: Colors.black, offset: Offset(1.2, 1.2), blurRadius: 1.5),
+    ];
+
+    return IgnorePointer(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topLeft,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              isRec ? '● REC' : 'STBY',
+                              style: TextStyle(
+                                fontFamily: 'Courier',
+                                color: isRec
+                                    ? (_recDotVisible
+                                        ? const Color(0xFFFF453A)
+                                        : const Color(0x66FF453A))
+                                    : const Color(0xFF6EE7B7),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                                shadows: pixelShadow,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'SP  Hi8',
+                              style: TextStyle(
+                                fontFamily: 'Courier',
+                                color: Color(0xFFF3F6EF),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                                shadows: pixelShadow,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '0:$mins:$secs',
+                          style: const TextStyle(
+                            fontFamily: 'Courier',
+                            color: Color(0xFFF3F6EF),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.0,
+                            shadows: pixelShadow,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topRight,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(1.5),
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: const Color(0xFFF3F6EF),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (var i = 0; i < 4; i++)
+                                    Container(
+                                      width: 4,
+                                      height: 7,
+                                      margin:
+                                          EdgeInsets.only(right: i < 3 ? 1.5 : 0),
+                                      color: const Color(0xFF6EE7B7),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              width: 2,
+                              height: 4,
+                              color: const Color(0xFFF3F6EF),
+                            ),
+                            const SizedBox(width: 5),
+                            const Text(
+                              '90MIN',
+                              style: TextStyle(
+                                fontFamily: 'Courier',
+                                color: Color(0xFFF3F6EF),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                shadows: pixelShadow,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (widget.videoFormatLabel != null) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            widget.videoFormatLabel!,
+                            style: const TextStyle(
+                              fontFamily: 'Courier',
+                              color: Color(0xFF6EE7B7),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              shadows: pixelShadow,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (widget.filter.showDateStamp)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Text(
+                  '$monthStr $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
+                  style: const TextStyle(
+                    fontFamily: 'Courier',
+                    color: Color(0xFFF3F6EF),
+                    fontSize: 12.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                    shadows: pixelShadow,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

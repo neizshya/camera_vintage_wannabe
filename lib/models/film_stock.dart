@@ -29,6 +29,7 @@ class FilmStock extends Equatable {
     this.verticalDoorLightLeak = false,
     this.polaroidChemistryArtifacts = false,
     this.roughFilmMaskBorder = false,
+    this.tapeGlitchIntensity = 0.0,
     this.selectiveHsl,
   });
 
@@ -81,6 +82,9 @@ class FilmStock extends Equatable {
   /// Adds an authentic rough, slightly asymmetric black 6x6 plastic film-gate mask border (Holga 120N).
   final bool roughFilmMaskBorder;
 
+  /// Occasional 8mm/VHS magnetic tape tracking static glitch intensity (0.0–1.0).
+  final double tapeGlitchIntensity;
+
   /// Optional per-hue selective HSL grading (e.g., Leica M6 / EOS 300 / Contax G2 profiles).
   final SelectiveHslConfig? selectiveHsl;
 
@@ -108,6 +112,7 @@ class FilmStock extends Equatable {
         verticalDoorLightLeak,
         polaroidChemistryArtifacts,
         roughFilmMaskBorder,
+        tapeGlitchIntensity,
         selectiveHsl,
       ];
 }

@@ -18,6 +18,9 @@ class FilterConfig extends Equatable {
     this.polaroidChemistryArtifacts = false,
     this.roughFilmMaskBorder = false,
     required this.scanlineIntensity,
+    this.chromaBleedIntensity = 0.0,
+    this.tapeGlitchIntensity = 0.0,
+    this.useSonyOsd = false,
     required this.softness,
     this.ortonGlowStrength = 0.0,
     required this.clarityBoost,
@@ -77,6 +80,11 @@ class FilterConfig extends Equatable {
       polaroidChemistryArtifacts: film.polaroidChemistryArtifacts,
       roughFilmMaskBorder: film.roughFilmMaskBorder,
       scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
+      chromaBleedIntensity:
+          camera.chromaBleedIntensity.clamp(0.0, 1.0).toDouble(),
+      tapeGlitchIntensity:
+          film.tapeGlitchIntensity.clamp(0.0, 1.0).toDouble(),
+      useSonyOsd: camera.useSonyOsd,
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
       ortonGlowStrength: lens.ortonGlowStrength.clamp(0.0, 0.4).toDouble(),
       clarityBoost: lens.clarityBoost.clamp(0.0, 0.5).toDouble(),
@@ -100,7 +108,7 @@ class FilterConfig extends Equatable {
       directFlashStrength: film.directFlashStrength.clamp(0.0, 1.0).toDouble(),
       selectiveHsl: film.selectiveHsl,
       portraitAspectRatio: camera.portraitAspectRatio,
-      zoomLevel: lens.zoomLevel.clamp(1.0, 4.0).toDouble(),
+      zoomLevel: lens.zoomLevel.clamp(1.0, 10.0).toDouble(),
       hasPolaroidFrame: camera.hasPolaroidFrame,
       showDateStamp: showDateStamp,
       dateStampColorValue: camera.dateStampColorValue,
@@ -117,6 +125,9 @@ class FilterConfig extends Equatable {
   final bool polaroidChemistryArtifacts;
   final bool roughFilmMaskBorder;
   final double scanlineIntensity;
+  final double chromaBleedIntensity;
+  final double tapeGlitchIntensity;
+  final bool useSonyOsd;
   final double softness;
   final double ortonGlowStrength;
   final double clarityBoost;
@@ -179,6 +190,9 @@ class FilterConfig extends Equatable {
         polaroidChemistryArtifacts,
         roughFilmMaskBorder,
         scanlineIntensity,
+        chromaBleedIntensity,
+        tapeGlitchIntensity,
+        useSonyOsd,
         softness,
         ortonGlowStrength,
         clarityBoost,

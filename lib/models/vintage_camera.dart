@@ -17,6 +17,8 @@ class VintageCamera extends Equatable {
     this.tunnelVignette = false,
     this.lightLeakIntensity = 0.0,
     this.scanlineIntensity = 0.0,
+    this.chromaBleedIntensity = 0.0,
+    this.useSonyOsd = false,
     this.isCamcorder = false,
     this.hasPolaroidFrame = false,
     this.defaultDateStamp = false,
@@ -40,6 +42,12 @@ class VintageCamera extends Equatable {
   final bool tunnelVignette;
   final double lightLeakIntensity;
   final double scanlineIntensity;
+
+  /// Analog composite red/orange chroma bleeding & low-light color noise (Hi8 / VHS).
+  final double chromaBleedIntensity;
+
+  /// Classic white/green pixel Sony Handycam OSD (SP, battery bar, date/time) in video mode.
+  final bool useSonyOsd;
   final bool isCamcorder;
   final bool hasPolaroidFrame;
   final bool defaultDateStamp;
@@ -69,6 +77,8 @@ class VintageCamera extends Equatable {
         tunnelVignette,
         lightLeakIntensity,
         scanlineIntensity,
+        chromaBleedIntensity,
+        useSonyOsd,
         isCamcorder,
         hasPolaroidFrame,
         defaultDateStamp,

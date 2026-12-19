@@ -81,7 +81,17 @@ class CameraState extends Equatable {
       isVideoMode ? VintagePresets.camcorders : VintagePresets.cameras;
 
   List<FilmStock> get availableFilms {
-    if (isVideoMode) return VintagePresets.videoFilms;
+    if (isVideoMode) {
+      if (selectedCamera.id == VintagePresets.sonyHandycamHi8.id) {
+        return const <FilmStock>[
+          ...VintagePresets.sonyHi8Films,
+          VintagePresets.vhsSpTape,
+          VintagePresets.miniDv3Ccd,
+          ...VintagePresets.films,
+        ];
+      }
+      return VintagePresets.videoFilms;
+    }
     if (selectedCamera.id == VintagePresets.canonEos300.id) {
       return const <FilmStock>[
         ...VintagePresets.canonEos300Films,

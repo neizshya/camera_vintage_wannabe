@@ -74,21 +74,19 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
             _buildTabButton(
               tab: GearTab.camera,
               label: widget.isVideoMode ? 'CAM' : 'BODY',
-              badge: '${widget.availableCameras.length}',
+              activeValue: widget.selectedCamera.name,
             ),
             const SizedBox(width: 4),
             _buildTabButton(
               tab: GearTab.lens,
               label: 'LENS',
-              badge: widget.selectedCamera.hasFixedLens
-                  ? 'FIXED'
-                  : '${widget.selectedCamera.availableLenses.length}x',
+              activeValue: widget.selectedLens.name,
             ),
             const SizedBox(width: 4),
             _buildTabButton(
               tab: GearTab.film,
               label: widget.isVideoMode ? 'TAPE' : 'FILM',
-              badge: 'ISO ${widget.selectedFilm.iso}',
+              activeValue: widget.selectedFilm.name,
               dotColor: Color(widget.selectedFilm.accentColorValue),
             ),
           ],
@@ -100,7 +98,7 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
   Widget _buildTabButton({
     required GearTab tab,
     required String label,
-    required String badge,
+    required String activeValue,
     Color? dotColor,
   }) {
     final isSelected = _activeTab == tab;
@@ -110,7 +108,7 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
         onTap: () => setState(() => _activeTab = tab),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
           decoration: BoxDecoration(
             gradient: isSelected
                 ? const LinearGradient(
@@ -127,51 +125,50 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
               width: 1,
             ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (dotColor != null) ...[
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: dotColor,
-                    shape: BoxShape.circle,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (dotColor != null) ...[
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: dotColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: 'Courier',
+                      color: isSelected
+                          ? const Color(0xFFE09F3E)
+                          : const Color(0xFF7B766E),
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.0,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontFamily: 'Courier',
-                  color: isSelected
-                      ? const Color(0xFFF3C677)
-                      : const Color(0xFF8B867D),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.0,
-                ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                decoration: BoxDecoration(
+              const SizedBox(height: 2),
+              Text(
+                activeValue,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
                   color: isSelected
-                      ? const Color(0xFFE09F3E).withValues(alpha: 0.2)
-                      : Colors.white.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                child: Text(
-                  badge,
-                  style: TextStyle(
-                    fontFamily: 'Courier',
-                    color: isSelected
-                        ? const Color(0xFFF3C677)
-                        : const Color(0xFF7B766E),
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w700,
-                  ),
+                      ? const Color(0xFFF6F2EA)
+                      : const Color(0xFFB5B0A6),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],

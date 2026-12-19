@@ -88,5 +88,32 @@ void main() {
       expect(config.portraitAspectRatio, closeTo(3 / 4, 0.001));
       expect(config.showDateStamp, isTrue);
     });
+
+    test('Sony Handycam Hi8 config matches 4:3, 400 TVL softness, chroma bleed, bloom, OSD, and 20x zoom', () {
+      final hi8Config = FilterConfig.fromGear(
+        camera: VintagePresets.sonyHandycamHi8,
+        lens: VintagePresets.sonyHandycamHi8.defaultLens,
+        film: VintagePresets.hi8Tape,
+        showDateStamp: true,
+      );
+      final lpConfig = FilterConfig.fromGear(
+        camera: VintagePresets.sonyHandycamHi8,
+        lens: VintagePresets.sonyHandycamHi8.availableLenses.last, // 20x Optical
+        film: VintagePresets.hi8TrackingLp,
+        showDateStamp: true,
+      );
+
+      expect(hi8Config.portraitAspectRatio, closeTo(3 / 4, 0.001));
+      expect(hi8Config.useSonyOsd, isTrue);
+      expect(hi8Config.chromaBleedIntensity, greaterThanOrEqualTo(0.40));
+      expect(hi8Config.scanlineIntensity, greaterThanOrEqualTo(0.25));
+      expect(hi8Config.softness, greaterThanOrEqualTo(0.30));
+      expect(hi8Config.halationStrength, greaterThanOrEqualTo(0.45));
+      expect(hi8Config.contrastStrength, lessThanOrEqualTo(0.10));
+      expect(hi8Config.shadowLift, greaterThanOrEqualTo(0.14));
+      expect(hi8Config.tapeGlitchIntensity, greaterThan(0.20));
+      expect(lpConfig.tapeGlitchIntensity, greaterThan(hi8Config.tapeGlitchIntensity));
+      expect(lpConfig.zoomLevel, greaterThanOrEqualTo(5.0));
+    });
   });
 }
