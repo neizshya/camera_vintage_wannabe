@@ -74,4 +74,48 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('batch-deletes multiple selected assets in a single call', (
+    tester,
+  ) async {
+    final photo1 = createMockAsset(id: 'photo_1', type: AssetType.image);
+    final video2 = createMockAsset(id: 'video_2', type: AssetType.video);
+    final photo3 = createMockAsset(id: 'photo_3', type: AssetType.image);
+    final batchCalls = <List<String>>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PreviewScreen(
+          galleryAssets: [photo1, video2, photo3],
+          onOpenGallery: () {},
+          onDeleteAssets: (ids) async {
+            batchCalls.add(List<String>.from(ids));
+            return ids;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('ROLL 1 / 3'), findsOneWidget);
+
+    // Enter multi-select mode.
+    await tester.tap(find.byKey(const ValueKey('preview_select_toggle_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('0 DIPILIH'), findsOneWidget);
+
+    // Select 2 items in grid.
+    await tester.tap(find.byKey(const ValueKey('preview_grid_item_photo_1')));
+    await tester.tap(find.byKey(const ValueKey('preview_grid_item_video_2')));
+    await tester.pumpAndSettle();
+    expect(find.text('2 DIPILIH'), findsOneWidget);
+
+    // Tap batch delete -> invokes onDeleteAssets ONCE with both IDs.
+    await tester.tap(find.byKey(const ValueKey('preview_batch_delete_button')));
+    await tester.pumpAndSettle();
+
+    expect(batchCalls.length, 1);
+    expect(batchCalls.first, containsAll(<String>['photo_1', 'video_2']));
+    expect(find.text('ROLL 1 / 1'), findsOneWidget);
+  });
 }

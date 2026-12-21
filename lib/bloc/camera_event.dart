@@ -110,3 +110,12 @@ final class GalleryAssetRemoved extends CameraEvent {
   @override
   List<Object?> get props => [assetId];
 }
+
+final class GalleryAssetsRemoved extends CameraEvent {
+  const GalleryAssetsRemoved(this.assetIds);
+
+  final List<String> assetIds;
+
+  @override
+  List<Object?> get props => [assetIds];
+}

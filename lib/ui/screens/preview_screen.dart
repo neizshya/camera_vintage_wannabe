@@ -15,6 +15,7 @@ class PreviewScreen extends StatefulWidget {
     required this.galleryAssets,
     required this.onOpenGallery,
     this.onDeleteAsset,
+    this.onDeleteAssets,
     this.latestCapturedPhoto,
     this.initialIndex = 0,
   });
@@ -23,6 +24,7 @@ class PreviewScreen extends StatefulWidget {
   final CapturedPhoto? latestCapturedPhoto;
   final VoidCallback onOpenGallery;
   final Future<bool> Function(String assetId)? onDeleteAsset;
+  final Future<List<String>> Function(List<String> assetIds)? onDeleteAssets;
   final int initialIndex;
 
   @override
@@ -36,6 +38,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
   CapturedPhoto? _fallbackMedia;
   late int _currentIndex;
   bool _isDeleting = false;
+  bool _isSelectionMode = false;
+  final Set<String> _selectedIds = <String>{};
 
   final Map<String, Future<Uint8List?>> _fullResCache = {};
   final Map<String, Future<Uint8List?>> _thumbCache = {};
@@ -50,8 +54,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
     super.initState();
     _assets = List<AssetEntity>.from(widget.galleryAssets);
     _fallbackMedia = widget.latestCapturedPhoto;
-    _currentIndex =
-        widget.initialIndex.clamp(0, _itemCount > 0 ? _itemCount - 1 : 0);
+    _currentIndex = widget.initialIndex.clamp(
+      0,
+      _itemCount > 0 ? _itemCount - 1 : 0,
+    );
     _pageController = PageController(initialPage: _currentIndex);
     _stripController = ScrollController();
   }
@@ -90,6 +96,105 @@ class _PreviewScreenState extends State<PreviewScreen> {
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
     );
+  }
+
+  void _enterSelectionMode({String? initialAssetId}) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isSelectionMode = true;
+      _selectedIds.clear();
+      if (initialAssetId != null) {
+        _selectedIds.add(initialAssetId);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _isSelectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleAssetSelection(String assetId) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_selectedIds.add(assetId)) {
+        _selectedIds.remove(assetId);
+      }
+    });
+  }
+
+  void _toggleSelectAll() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selectedIds.length == _assets.length) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds
+          ..clear()
+          ..addAll(_assets.map((a) => a.id));
+      }
+    });
+  }
+
+  Future<void> _handleBatchDeleteSelected() async {
+    if (_isDeleting || _selectedIds.isEmpty) return;
+    HapticFeedback.mediumImpact();
+
+    final idsToDelete = _selectedIds.toList(growable: false);
+    setState(() => _isDeleting = true);
+    try {
+      List<String> deletedIds;
+      if (widget.onDeleteAssets != null) {
+        deletedIds = await widget.onDeleteAssets!(idsToDelete);
+      } else if (widget.onDeleteAsset != null) {
+        deletedIds = <String>[];
+        for (final id in idsToDelete) {
+          if (await widget.onDeleteAsset!(id)) {
+            deletedIds.add(id);
+          }
+        }
+      } else {
+        return;
+      }
+
+      if (!mounted) return;
+      if (deletedIds.isNotEmpty) {
+        final deletedSet = deletedIds.toSet();
+        for (final id in deletedIds) {
+          _fullResCache.remove(id);
+          _thumbCache.remove(id);
+        }
+        final firstAssetDeleted =
+            _assets.isNotEmpty && deletedSet.contains(_assets.first.id);
+        setState(() {
+          _assets.removeWhere((a) => deletedSet.contains(a.id));
+          if (firstAssetDeleted) {
+            _fallbackMedia = null;
+          }
+          _selectedIds.removeAll(deletedSet);
+          _isSelectionMode = false;
+          if (_assets.isEmpty) {
+            _currentIndex = 0;
+          } else if (_currentIndex >= _assets.length) {
+            _currentIndex = _assets.length - 1;
+          }
+        });
+        if (_assets.isNotEmpty && _pageController.hasClients) {
+          _pageController.jumpToPage(_currentIndex);
+        }
+        _showStatusToast('${deletedIds.length} item dihapus dari Photos');
+      }
+    } catch (e) {
+      if (mounted) {
+        _showStatusToast('Gagal menghapus: $e', isError: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isDeleting = false);
+      }
+    }
   }
 
   Future<void> _handleDeleteCurrent() async {
@@ -194,13 +299,13 @@ class _PreviewScreenState extends State<PreviewScreen> {
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        backgroundColor:
-            isError ? const Color(0xFF3A1D1D) : const Color(0xFF1B1A17),
+        backgroundColor: isError
+            ? const Color(0xFF3A1D1D)
+            : const Color(0xFF1B1A17),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(
-            color:
-                isError ? const Color(0xFFFF453A) : const Color(0xFFE09F3E),
+            color: isError ? const Color(0xFFFF453A) : const Color(0xFFE09F3E),
             width: 1,
           ),
         ),
@@ -220,10 +325,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final currentAsset =
-        _usingGalleryAssets && _currentIndex < _assets.length
-            ? _assets[_currentIndex]
-            : null;
+    final currentAsset = _usingGalleryAssets && _currentIndex < _assets.length
+        ? _assets[_currentIndex]
+        : null;
     final showGearBadge = _currentIndex == 0 && _fallbackMedia != null;
 
     return Scaffold(
@@ -236,9 +340,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _itemCount > 0
-                  ? '${currentAsset?.type == AssetType.video ? 'VIDEO' : 'ROLL'} ${_currentIndex + 1} / $_itemCount'
-                  : 'PREVIEW',
+              _isSelectionMode
+                  ? '${_selectedIds.length} DIPILIH'
+                  : (_itemCount > 0
+                        ? '${currentAsset?.type == AssetType.video ? 'VIDEO' : 'ROLL'} ${_currentIndex + 1} / $_itemCount'
+                        : 'PREVIEW'),
               style: const TextStyle(
                 fontFamily: 'Courier',
                 fontSize: 13.5,
@@ -246,7 +352,16 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 letterSpacing: 1.0,
               ),
             ),
-            if (currentAsset != null)
+            if (_isSelectionMode)
+              const Text(
+                'Hapus sekaligus (1× konfirmasi iOS)',
+                style: TextStyle(
+                  fontFamily: 'Courier',
+                  fontSize: 10,
+                  color: Color(0xFF9C968B),
+                ),
+              )
+            else if (currentAsset != null)
               Text(
                 '${_formatDateTime(currentAsset.createDateTime)} • ${currentAsset.width}×${currentAsset.height}',
                 style: const TextStyle(
@@ -257,47 +372,88 @@ class _PreviewScreenState extends State<PreviewScreen> {
               ),
           ],
         ),
-        actions: [
-          if (_itemCount > 0)
-            IconButton(
-              key: const ValueKey('preview_delete_button'),
-              tooltip: currentAsset?.type == AssetType.video
-                  ? 'Hapus Video'
-                  : 'Hapus Foto',
-              onPressed: _isDeleting ? null : _handleDeleteCurrent,
-              icon: _isDeleting
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        color: Color(0xFFFF453A),
-                        strokeWidth: 1.8,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.delete_outline,
-                      size: 20,
-                      color: Color(0xFFFF5A4E),
+        actions: _isSelectionMode
+            ? [
+                TextButton(
+                  key: const ValueKey('preview_select_all_button'),
+                  onPressed: _isDeleting ? null : _toggleSelectAll,
+                  child: Text(
+                    _selectedIds.length == _assets.length ? 'Reset' : 'Semua',
+                    style: const TextStyle(
+                      color: Color(0xFFE09F3E),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
                     ),
-            ),
-          TextButton.icon(
-            onPressed: widget.onOpenGallery,
-            icon: const Icon(
-              Icons.photo_library_outlined,
-              size: 16,
-              color: Color(0xFFE09F3E),
-            ),
-            label: const Text(
-              'Photos',
-              style: TextStyle(
-                color: Color(0xFFE09F3E),
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('preview_select_cancel_button'),
+                  onPressed: _isDeleting ? null : _exitSelectionMode,
+                  child: const Text(
+                    'Batal',
+                    style: TextStyle(
+                      color: Color(0xFFB5B0A6),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ]
+            : [
+                if (_usingGalleryAssets && _assets.length > 1)
+                  TextButton(
+                    key: const ValueKey('preview_select_toggle_button'),
+                    onPressed: _isDeleting ? null : () => _enterSelectionMode(),
+                    child: const Text(
+                      'Pilih',
+                      style: TextStyle(
+                        color: Color(0xFFE09F3E),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                if (_itemCount > 0)
+                  IconButton(
+                    key: const ValueKey('preview_delete_button'),
+                    tooltip: currentAsset?.type == AssetType.video
+                        ? 'Hapus Video'
+                        : 'Hapus Foto',
+                    onPressed: _isDeleting ? null : _handleDeleteCurrent,
+                    icon: _isDeleting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              color: Color(0xFFFF453A),
+                              strokeWidth: 1.8,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.delete_outline,
+                            size: 20,
+                            color: Color(0xFFFF5A4E),
+                          ),
+                  ),
+                TextButton.icon(
+                  onPressed: widget.onOpenGallery,
+                  icon: const Icon(
+                    Icons.photo_library_outlined,
+                    size: 16,
+                    color: Color(0xFFE09F3E),
+                  ),
+                  label: const Text(
+                    'Photos',
+                    style: TextStyle(
+                      color: Color(0xFFE09F3E),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
       ),
       body: SafeArea(
         child: _itemCount == 0
@@ -307,6 +463,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
                   style: TextStyle(color: Colors.white54),
                 ),
               )
+            : _isSelectionMode
+            ? _buildBatchSelectionBody()
             : Column(
                 children: [
                   Expanded(
@@ -344,6 +502,155 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 ],
               ),
       ),
+    );
+  }
+
+  Widget _buildBatchSelectionBody() {
+    final selectedCount = _selectedIds.length;
+    return Column(
+      children: [
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.all(10),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 6,
+              mainAxisSpacing: 6,
+            ),
+            itemCount: _assets.length,
+            itemBuilder: (context, index) {
+              final asset = _assets[index];
+              final isSelected = _selectedIds.contains(asset.id);
+              final isVideo = asset.type == AssetType.video;
+
+              return GestureDetector(
+                key: ValueKey('preview_grid_item_${asset.id}'),
+                onTap: () => _toggleAssetSelection(asset.id),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF21201D),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: isSelected
+                          ? const Color(0xFFFF5A4E)
+                          : const Color(0xFF2E2C28),
+                      width: isSelected ? 2.2 : 1,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      FutureBuilder<Uint8List?>(
+                        future: _loadThumb(asset),
+                        builder: (context, snapshot) {
+                          final data = snapshot.data;
+                          if (data == null) {
+                            return const ColoredBox(color: Color(0xFF21201D));
+                          }
+                          return Image.memory(
+                            data,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                          );
+                        },
+                      ),
+                      if (isSelected)
+                        ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Icon(
+                          isSelected
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 22,
+                          color: isSelected
+                              ? const Color(0xFFFF5A4E)
+                              : Colors.white.withValues(alpha: 0.8),
+                        ),
+                      ),
+                      if (isVideo)
+                        Positioned(
+                          right: 5,
+                          bottom: 5,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              _formatDuration(asset.duration),
+                              style: const TextStyle(
+                                fontFamily: 'Courier',
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          decoration: const BoxDecoration(
+            color: Color(0xFF181715),
+            border: Border(top: BorderSide(color: Color(0xFF2D2B27))),
+          ),
+          child: SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              key: const ValueKey('preview_batch_delete_button'),
+              onPressed: (selectedCount > 0 && !_isDeleting)
+                  ? _handleBatchDeleteSelected
+                  : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD93829),
+                disabledBackgroundColor: const Color(0xFF2C2926),
+                foregroundColor: Colors.white,
+                disabledForegroundColor: const Color(0xFF7B766E),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: _isDeleting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.delete_outline, size: 19),
+              label: Text(
+                selectedCount > 0
+                    ? 'HAPUS $selectedCount ITEM'
+                    : 'PILIH FOTO / VIDEO UNTUK DIHAPUS',
+                style: const TextStyle(
+                  fontFamily: 'Courier',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -424,9 +731,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: const BoxDecoration(
         color: Color(0xFF171614),
-        border: Border(
-          top: BorderSide(color: Color(0xFF2B2824)),
-        ),
+        border: Border(top: BorderSide(color: Color(0xFF2B2824))),
       ),
       child: Row(
         children: [
@@ -456,9 +761,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: const BoxDecoration(
         color: Color(0xFF141311),
-        border: Border(
-          top: BorderSide(color: Color(0xFF2B2824)),
-        ),
+        border: Border(top: BorderSide(color: Color(0xFF2B2824))),
       ),
       child: ListView.separated(
         controller: _stripController,
@@ -473,6 +776,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
           return GestureDetector(
             onTap: () => _jumpToPage(index),
+            onLongPress: () => _enterSelectionMode(initialAssetId: asset.id),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               width: isActive ? 58 : 50,

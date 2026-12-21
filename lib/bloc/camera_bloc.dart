@@ -46,6 +46,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<GalleryOpened>(_onGalleryOpened);
     on<GalleryRefreshed>(_onGalleryRefreshed);
     on<GalleryAssetRemoved>(_onGalleryAssetRemoved);
+    on<GalleryAssetsRemoved>(_onGalleryAssetsRemoved);
   }
 
   final CameraService _cameraService;
@@ -76,6 +77,15 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       add(GalleryAssetRemoved(assetId));
     }
     return deleted;
+  }
+
+  /// Batch-deletes multiple photos/videos from iOS Photos with a single OS prompt.
+  Future<List<String>> deleteGalleryAssets(List<String> assetIds) async {
+    final deletedIds = await _galleryService.deleteAssets(assetIds);
+    if (deletedIds.isNotEmpty) {
+      add(GalleryAssetsRemoved(deletedIds));
+    }
+    return deletedIds;
   }
 
   ResolutionPreset _resolutionForState(CameraState target) {
@@ -621,6 +631,17 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   ) {
     final updated = state.galleryAssets
         .where((asset) => asset.id != event.assetId)
+        .toList(growable: false);
+    emit(state.copyWith(galleryAssets: updated));
+  }
+
+  void _onGalleryAssetsRemoved(
+    GalleryAssetsRemoved event,
+    Emitter<CameraState> emit,
+  ) {
+    final removedSet = event.assetIds.toSet();
+    final updated = state.galleryAssets
+        .where((asset) => !removedSet.contains(asset.id))
         .toList(growable: false);
     emit(state.copyWith(galleryAssets: updated));
   }

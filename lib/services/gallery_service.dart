@@ -49,12 +49,19 @@ class GalleryService {
   /// Deletes a photo or video asset from iOS Photos (moves to Recently Deleted
   /// after iOS native confirmation). Returns true if actually deleted.
   Future<bool> deleteAsset(String assetId) async {
+    final deletedIds = await deleteAssets(<String>[assetId]);
+    return deletedIds.contains(assetId);
+  }
+
+  /// Batch-deletes multiple photos/videos from iOS Photos in a single PhotoKit
+  /// request so iOS only prompts for confirmation ONCE for the entire batch.
+  Future<List<String>> deleteAssets(List<String> assetIds) async {
+    if (assetIds.isEmpty) return const <String>[];
     final permission = await PhotoManager.requestPermissionExtend();
     if (!permission.hasAccess) {
-      return false;
+      return const <String>[];
     }
-    final deletedIds = await PhotoManager.editor.deleteWithIds(<String>[assetId]);
-    return deletedIds.contains(assetId);
+    return PhotoManager.editor.deleteWithIds(assetIds);
   }
 
   Future<void> openGallery() async {
