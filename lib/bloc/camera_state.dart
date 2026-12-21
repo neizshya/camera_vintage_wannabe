@@ -90,6 +90,37 @@ class CameraState extends Equatable {
           ...VintagePresets.films,
         ];
       }
+      if (selectedCamera.id == VintagePresets.panasonicVhsC.id) {
+        return const <FilmStock>[
+          ...VintagePresets.panasonicVhsCFilms,
+          VintagePresets.hi8Tape,
+          VintagePresets.miniDv3Ccd,
+          ...VintagePresets.films,
+        ];
+      }
+      if (selectedCamera.id == VintagePresets.sonyVx1000.id) {
+        return const <FilmStock>[
+          ...VintagePresets.sonyVx1000Films,
+          VintagePresets.hi8Tape,
+          VintagePresets.vhsSpTape,
+          ...VintagePresets.films,
+        ];
+      }
+      if (selectedCamera.id == VintagePresets.canonXl1.id) {
+        return const <FilmStock>[
+          ...VintagePresets.canonXl1Films,
+          VintagePresets.miniDv3Ccd,
+          VintagePresets.hi8Tape,
+          ...VintagePresets.films,
+        ];
+      }
+      if (selectedCamera.id == VintagePresets.super8Cine.id) {
+        return const <FilmStock>[
+          ...VintagePresets.super8CineFilms,
+          VintagePresets.hi8Tape,
+          ...VintagePresets.films,
+        ];
+      }
       return VintagePresets.videoFilms;
     }
     if (selectedCamera.id == VintagePresets.canonEos300.id) {

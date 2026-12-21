@@ -162,8 +162,11 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) => _handleTapFocus(details, constraints),
             child: ClipRRect(
-              borderRadius:
-                  BorderRadius.circular(filter.hasPolaroidFrame ? 2 : 6),
+              borderRadius: BorderRadius.circular(
+                filter.hasPolaroidFrame
+                    ? 2
+                    : (filter.usePanasonicOsd ? 12 : 6),
+              ),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -190,8 +193,25 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                     ),
                   ),
 
-                  // 4. Radial Optical Vignette + Tunnel Vignette + Direct Flash fall-off
-                  if (filter.vignetteIntensity > 0.01 ||
+                  // 4. Radial Optical Vignette + Tunnel Vignette + MK1 Death Lens Fisheye Hood + Direct Flash
+                  if (filter.barrelDistortion >= 0.25)
+                    const IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            radius: 0.74,
+                            colors: [
+                              Colors.transparent,
+                              Colors.transparent,
+                              Color(0xD8000000),
+                              Colors.black,
+                            ],
+                            stops: [0.0, 0.70, 0.88, 1.0],
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (filter.vignetteIntensity > 0.01 ||
                       filter.directFlashStrength > 0.01)
                     IgnorePointer(
                       child: DecoratedBox(
@@ -353,15 +373,44 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
 
-                  // 9. Retro Quartz Date Stamp or Sony Handycam Pixel OSD preview
+                  // 8C. Canon XL1 Indie Cinema 16:9 black letterbox matte bars inside 4:3 frame
+                  if (filter.letterbox16x9Matte)
+                    IgnorePointer(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            height: constraints.maxHeight * 0.125,
+                            color: Colors.black,
+                          ),
+                          Container(
+                            height: constraints.maxHeight * 0.125,
+                            color: Colors.black,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  // 8D. Kodak Super 8mm Overscan Film Gate Mask (rounded corners + left sprocket hole)
+                  if (filter.super8FilmEffects)
+                    const IgnorePointer(
+                      child: CustomPaint(
+                        painter: _Super8FilmGatePainter(),
+                      ),
+                    ),
+
+                  // 9. Retro Quartz Date Stamp, Sony Handycam OSD, or Panasonic VHS-C Outlined OSD
                   if (filter.useSonyOsd)
                     _buildSonyOsdOverlay()
+                  else if (filter.usePanasonicOsd)
+                    _buildPanasonicOsdOverlay()
                   else if (filter.showDateStamp)
                     _buildDateStamp(),
 
-                  // 10. Live 90s Camcorder Recording HUD (non-Sony camcorders)
+                  // 10. Live 90s Camcorder Recording HUD (non-Sony / non-Panasonic camcorders)
                   if (widget.status == CameraStatus.recording &&
-                      !filter.useSonyOsd)
+                      !filter.useSonyOsd &&
+                      !filter.usePanasonicOsd)
                     _buildRecordingHud(),
 
                   // 11. Retro Tap-to-Focus AF Bracket
@@ -862,6 +911,123 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     );
   }
 
+  /// Classic 1990s Panasonic Palmcorder VHS-C pixelated OSD:
+  /// yellow-white text with thick black pixel outline (e.g., "DEC. 21 2026" & SP/SLP).
+  Widget _buildPanasonicOsdOverlay() {
+    final now = DateTime.now();
+    const months = <String>[
+      'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+      'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+    ];
+    final monthStr = months[(now.month - 1).clamp(0, 11)];
+    final dayStr = now.day.toString().padLeft(2, '0');
+    final hour12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    final amPm = now.hour >= 12 ? 'PM' : 'AM';
+    final minStr = now.minute.toString().padLeft(2, '0');
+    final tapeSpeed = widget.filter.tapeGlitchIntensity >= 0.50 ? 'SLP' : 'SP';
+    final isRec = widget.status == CameraStatus.recording;
+
+    const outlineShadows = <Shadow>[
+      Shadow(color: Colors.black, offset: Offset(-1.2, -1.2), blurRadius: 0.5),
+      Shadow(color: Colors.black, offset: Offset(1.2, -1.2), blurRadius: 0.5),
+      Shadow(color: Colors.black, offset: Offset(-1.2, 1.2), blurRadius: 0.5),
+      Shadow(color: Colors.black, offset: Offset(1.2, 1.2), blurRadius: 0.5),
+    ];
+
+    return IgnorePointer(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          isRec ? '● REC' : 'PAUSE',
+                          style: TextStyle(
+                            fontFamily: 'Courier',
+                            color: isRec
+                                ? (_recDotVisible
+                                    ? const Color(0xFFFF3B30)
+                                    : const Color(0x66FF3B30))
+                                : const Color(0xFFFFF3B0),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.0,
+                            shadows: outlineShadows,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '$tapeSpeed  VHS-C',
+                          style: const TextStyle(
+                            fontFamily: 'Courier',
+                            color: Color(0xFFFFF3B0),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.8,
+                            shadows: outlineShadows,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (widget.videoFormatLabel != null) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.topRight,
+                      child: Text(
+                        widget.videoFormatLabel!,
+                        style: const TextStyle(
+                          fontFamily: 'Courier',
+                          color: Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          shadows: outlineShadows,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (widget.filter.showDateStamp)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.bottomLeft,
+                  child: Text(
+                    '$monthStr. $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
+                    style: const TextStyle(
+                      fontFamily: 'Courier',
+                      color: Color(0xFFFFF3B0),
+                      fontSize: 13,
+                      height: 1.2,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.1,
+                      shadows: outlineShadows,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDateStamp() {
     final now = DateTime.now();
     final yy = (now.year % 100).toString().padLeft(2, '0');
@@ -999,4 +1165,61 @@ class _GrainOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GrainOverlayPainter oldDelegate) =>
       oldDelegate.intensity != intensity || oldDelegate.frameSeed != frameSeed;
+}
+
+/// Iconic Kodak Super 8mm overscan film-gate border with rounded corners
+/// and the classic rectangular sprocket hole on the left margin.
+class _Super8FilmGatePainter extends CustomPainter {
+  const _Super8FilmGatePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final leftMargin = size.width * 0.085;
+    final rightMargin = size.width * 0.032;
+    final topBottomMargin = size.height * 0.036;
+    final cornerRadius = size.width * 0.048;
+
+    final gateRect = Rect.fromLTRB(
+      leftMargin,
+      topBottomMargin,
+      size.width - rightMargin,
+      size.height - topBottomMargin,
+    );
+
+    final maskPath = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addRRect(
+        RRect.fromRectAndRadius(gateRect, Radius.circular(cornerRadius)),
+      );
+
+    canvas.drawPath(maskPath, Paint()..color = const Color(0xFF070606));
+
+    // Left margin Super 8 rectangular sprocket perforation cutout
+    final sprocketW = leftMargin * 0.62;
+    final sprocketH = size.height * 0.145;
+    final sprocketRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(leftMargin * 0.44, size.height * 0.5),
+        width: sprocketW,
+        height: sprocketH,
+      ),
+      Radius.circular(sprocketW * 0.24),
+    );
+
+    canvas.drawRRect(
+      sprocketRect,
+      Paint()..color = const Color(0xCCFFE9C6),
+    );
+    canvas.drawRRect(
+      sprocketRect,
+      Paint()
+        ..color = const Color(0xFF1A1614)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

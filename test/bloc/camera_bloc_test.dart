@@ -549,5 +549,125 @@ void main() {
         );
       },
     );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Panasonic VHS-C in video mode auto-loads VHS SP Tape and exposes SP/SLP at front',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        captureMode: CaptureMode.video,
+        selectedCamera: VintagePresets.sonyHandycamHi8,
+        selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+        selectedFilm: VintagePresets.hi8Tape,
+      ),
+      act: (bloc) =>
+          bloc.add(const VintageCameraSelected(VintagePresets.panasonicVhsC)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          captureMode: CaptureMode.video,
+          selectedCamera: VintagePresets.panasonicVhsC,
+          selectedLens: VintagePresets.panasonicVhsC.defaultLens,
+          selectedFilm: VintagePresets.vhsSpTape,
+          isDateStampEnabled: true,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.panasonicVhsCFilms,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Sony DCR-VX1000 in video mode auto-loads MiniDV 3CCD and exposes VX1000 presets at front',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        captureMode: CaptureMode.video,
+        selectedCamera: VintagePresets.sonyHandycamHi8,
+        selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+        selectedFilm: VintagePresets.hi8Tape,
+      ),
+      act: (bloc) =>
+          bloc.add(const VintageCameraSelected(VintagePresets.sonyVx1000)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          captureMode: CaptureMode.video,
+          selectedCamera: VintagePresets.sonyVx1000,
+          selectedLens: VintagePresets.sonyVx1000.defaultLens,
+          selectedFilm: VintagePresets.miniDv3Ccd,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.sonyVx1000Films,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Canon XL1 in video mode auto-loads XL1 Frame 30p and exposes XL1 Frame/Matte presets at front',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        captureMode: CaptureMode.video,
+        selectedCamera: VintagePresets.sonyHandycamHi8,
+        selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+        selectedFilm: VintagePresets.hi8Tape,
+      ),
+      act: (bloc) =>
+          bloc.add(const VintageCameraSelected(VintagePresets.canonXl1)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          captureMode: CaptureMode.video,
+          selectedCamera: VintagePresets.canonXl1,
+          selectedLens: VintagePresets.canonXl1.defaultLens,
+          selectedFilm: VintagePresets.xl1FrameMode,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.canonXl1Films,
+        );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'selecting Super 8mm Cine in video mode auto-loads Kodachrome 40 and exposes Super 8 stocks at front',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        captureMode: CaptureMode.video,
+        selectedCamera: VintagePresets.sonyHandycamHi8,
+        selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
+        selectedFilm: VintagePresets.hi8Tape,
+      ),
+      act: (bloc) =>
+          bloc.add(const VintageCameraSelected(VintagePresets.super8Cine)),
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          captureMode: CaptureMode.video,
+          selectedCamera: VintagePresets.super8Cine,
+          selectedLens: VintagePresets.super8Cine.defaultLens,
+          selectedFilm: VintagePresets.super8Kodachrome40,
+          isDateStampEnabled: false,
+        ),
+      ],
+      verify: (bloc) {
+        expect(
+          bloc.state.availableFilms.take(2).toList(),
+          VintagePresets.super8CineFilms,
+        );
+      },
+    );
   });
 }

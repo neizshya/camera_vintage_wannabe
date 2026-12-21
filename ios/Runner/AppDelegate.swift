@@ -270,16 +270,26 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let lightLeakIntensity = (args["lightLeakIntensity"] as? Double) ?? 0.0
     let scanlineIntensity = (args["scanlineIntensity"] as? Double) ?? 0.0
     let softness = (args["softness"] as? Double) ?? 0.0
+    let clarityBoost = (args["clarityBoost"] as? Double) ?? 0.0
+    let barrelDistortion = (args["barrelDistortion"] as? Double) ?? 0.0
+    let chromaticAberration = (args["chromaticAberration"] as? Double) ?? 0.0
     let halationStrength = (args["halationStrength"] as? Double) ?? 0.0
     let chromaBleedIntensity = (args["chromaBleedIntensity"] as? Double) ?? 0.0
     let tapeGlitchIntensity = (args["tapeGlitchIntensity"] as? Double) ?? 0.0
+    let ccdVerticalSmear = (args["ccdVerticalSmear"] as? Bool) ?? false
+    let frameModeMotionBlur = (args["frameModeMotionBlur"] as? Bool) ?? false
+    let letterbox16x9Matte = (args["letterbox16x9Matte"] as? Bool) ?? false
+    let super8FilmEffects = (args["super8FilmEffects"] as? Bool) ?? false
     let useSonyOsd = (args["useSonyOsd"] as? Bool) ?? false
+    let usePanasonicOsd = (args["usePanasonicOsd"] as? Bool) ?? false
+    let panasonicTapeMode = (args["panasonicTapeMode"] as? String) ?? "SP"
     let portraitAspectRatio = (args["portraitAspectRatio"] as? Double) ?? 0.75
     let targetShortEdge = CGFloat((args["targetShortEdge"] as? Int) ?? 1080)
     let targetFps = max(15, min(60, (args["targetFps"] as? Int) ?? 30))
     let showDateStamp = (args["showDateStamp"] as? Bool) ?? false
     let dateStampText = (args["dateStampText"] as? String) ?? ""
     let sonyOsdDateTime = (args["sonyOsdDateTime"] as? String) ?? dateStampText
+    let panasonicOsdDateTime = (args["panasonicOsdDateTime"] as? String) ?? dateStampText
     let cameraMake = (args["cameraMake"] as? String) ?? "Vintage"
     let cameraModel = (args["cameraModel"] as? String) ?? "Camcorder"
     let lensModel = (args["lensModel"] as? String) ?? "Standard"
@@ -319,11 +329,28 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let lightLeakOverlay = lightLeakIntensity > 0.02
       ? makeLightLeakOverlay(size: outputRect.size, intensity: lightLeakIntensity)
       : nil
+    let fisheyeHoodOverlay = barrelDistortion >= 0.25
+      ? makeFisheyeHoodOverlay(size: outputRect.size)
+      : nil
+    let letterboxOverlay = letterbox16x9Matte
+      ? makeLetterboxOverlay(size: outputRect.size)
+      : nil
+    let super8GateOverlay = super8FilmEffects
+      ? makeSuper8FilmGateOverlay(size: outputRect.size)
+      : nil
+    let frameLock = NSLock()
+    var previousFrameImage: CIImage? = nil
     let dateOverlay: CIImage?
     if useSonyOsd {
       dateOverlay = makeSonyOsdOverlay(
         size: outputRect.size,
         dateTimeText: showDateStamp ? sonyOsdDateTime : nil
+      )
+    } else if usePanasonicOsd {
+      dateOverlay = makePanasonicOsdOverlay(
+        size: outputRect.size,
+        tapeMode: panasonicTapeMode,
+        dateTimeText: showDateStamp ? panasonicOsdDateTime : nil
       )
     } else if showDateStamp && !dateStampText.isEmpty {
       dateOverlay = makeDateStampOverlay(size: outputRect.size, text: dateStampText)
@@ -366,22 +393,109 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
         .cropped(to: outputRect)
 
-      // 1B. Analog 400 TVL Softness & subtle analog video edge enhancement (Hi8 / VHS)
-      if softness > 0.14,
+      let t = request.compositionTime.seconds
+      let frameIdx = Int((t * Double(targetFps)).rounded())
+
+      // 1A0. Super 8mm Mechanical Gate Weave (random ±1–2px X/Y jitter per frame)
+      if super8FilmEffects {
+        let scaleFactor = max(1.0, outW / 1080.0)
+        let weaveX = CGFloat(sin(Double(frameIdx) * 2.37 + 0.6)) * 1.8 * scaleFactor
+        let weaveY = CGFloat(cos(Double(frameIdx) * 3.19 + 1.4)) * 2.2 * scaleFactor
+        image = image
+          .clampedToExtent()
+          .transformed(by: CGAffineTransform(translationX: weaveX, y: weaveY))
+          .cropped(to: outputRect)
+      }
+
+      // 1A. Century Optics MK1 Death Lens Fisheye Barrel Distortion (+40%)
+      if barrelDistortion >= 0.15,
+         let bump = CIFilter(name: "CIBumpDistortion") {
+        bump.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+        bump.setValue(CIVector(x: outW * 0.5, y: outH * 0.5), forKey: kCIInputCenterKey)
+        bump.setValue(hypot(outW, outH) * 0.56, forKey: kCIInputRadiusKey)
+        bump.setValue(min(0.65, barrelDistortion * 1.15), forKey: kCIInputScaleKey)
+        if let fisheye = bump.outputImage?.cropped(to: outputRect) {
+          image = fisheye
+        }
+      }
+
+      // 1A2. Canon XL1 Frame Mode subtle progressive cinema temporal motion blur
+      if frameModeMotionBlur {
+        frameLock.lock()
+        let prev = previousFrameImage
+        previousFrameImage = image
+        frameLock.unlock()
+        if let prevFrame = prev,
+           let trailAlpha = CIFilter(name: "CIColorMatrix") {
+          trailAlpha.setValue(prevFrame, forKey: kCIInputImageKey)
+          trailAlpha.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          trailAlpha.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+          trailAlpha.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+          trailAlpha.setValue(CIVector(x: 0, y: 0, z: 0, w: 0.22), forKey: "inputAVector")
+          if let ghostTrail = trailAlpha.outputImage?.cropped(to: outputRect) {
+            image = ghostTrail.composited(over: image).cropped(to: outputRect)
+          }
+        }
+      }
+
+      // 1B. Analog 240/400 TVL Softness OR Early 1995 MiniDV Aggressive Digital Unsharp Mask (+25-35%)
+      if clarityBoost > 0.15,
+         let unsharp = CIFilter(name: "CIUnsharpMask") {
+        unsharp.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+        unsharp.setValue(max(2.2, Double(outW) * 0.0026), forKey: kCIInputRadiusKey)
+        unsharp.setValue(min(1.35, clarityBoost * 3.2), forKey: kCIInputIntensityKey)
+        if let crisp = unsharp.outputImage?.cropped(to: outputRect) {
+          image = crisp
+        }
+      } else if softness > 0.14,
          let blur = CIFilter(name: "CIGaussianBlur") {
-        let blurRadius = max(0.7, min(2.2, softness * 2.6 * Double(outW / 1080.0)))
+        let blurRadius = max(0.7, min(3.2, softness * 3.4 * Double(outW / 1080.0)))
         blur.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
         blur.setValue(blurRadius, forKey: kCIInputRadiusKey)
         if let softOut = blur.outputImage?.cropped(to: outputRect) {
           image = softOut
         }
-        if chromaBleedIntensity > 0.10,
+        if chromaBleedIntensity > 0.10 && !usePanasonicOsd,
            let unsharp = CIFilter(name: "CIUnsharpMask") {
           unsharp.setValue(image, forKey: kCIInputImageKey)
           unsharp.setValue(2.2, forKey: kCIInputRadiusKey)
           unsharp.setValue(0.28, forKey: kCIInputIntensityKey)
           if let edged = unsharp.outputImage?.cropped(to: outputRect) {
             image = edged
+          }
+        }
+      }
+
+      // 1B2. Purple/Green Palmcorder Chromatic Aberration fringing on high-contrast edges
+      if chromaticAberration > 0.35,
+         let purpleExtract = CIFilter(name: "CIColorMatrix"),
+         let greenExtract = CIFilter(name: "CIColorMatrix"),
+         let addCombine = CIFilter(name: "CIAdditionCompositing") {
+        let caShift = max(1.5, outW * CGFloat(chromaticAberration * 0.0034))
+        purpleExtract.setValue(
+          image.clampedToExtent().transformed(by: CGAffineTransform(translationX: caShift, y: 0)),
+          forKey: kCIInputImageKey
+        )
+        purpleExtract.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        purpleExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
+        purpleExtract.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+        purpleExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+
+        greenExtract.setValue(
+          image.clampedToExtent().transformed(by: CGAffineTransform(translationX: -caShift * 0.75, y: 0)),
+          forKey: kCIInputImageKey
+        )
+        greenExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        greenExtract.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+        greenExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+        greenExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+
+        if let purpleCh = purpleExtract.outputImage?.cropped(to: outputRect),
+           let greenCh = greenExtract.outputImage?.cropped(to: outputRect) {
+          addCombine.setValue(purpleCh, forKey: kCIInputImageKey)
+          addCombine.setValue(greenCh, forKey: kCIInputBackgroundImageKey)
+          if let fringed = addCombine.outputImage?.cropped(to: outputRect) {
+            image = fringed
           }
         }
       }
@@ -418,14 +532,81 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         }
       }
 
-      // 1D. CCD Highlight Blooming / Halation (streetlights, sunlight, screens)
-      if halationStrength > 0.08,
+      // 1D. CCD Highlight Blooming OR Super 8mm Red-Orange Celluloid Halation (15–20%)
+      if super8FilmEffects && halationStrength > 0.08,
+         let hiExtract = CIFilter(name: "CIColorMatrix"),
+         let redBlur = CIFilter(name: "CIGaussianBlur"),
+         let redTint = CIFilter(name: "CIColorMatrix"),
+         let haloBlend = CIFilter(name: "CIScreenBlendMode") {
+        hiExtract.setValue(image, forKey: kCIInputImageKey)
+        hiExtract.setValue(CIVector(x: 4.5, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        hiExtract.setValue(CIVector(x: 0, y: 4.5, z: 0, w: 0), forKey: "inputGVector")
+        hiExtract.setValue(CIVector(x: 0, y: 0, z: 4.5, w: 0), forKey: "inputBVector")
+        hiExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        hiExtract.setValue(CIVector(x: -3.4, y: -3.4, z: -3.4, w: 0), forKey: "inputBiasVector")
+
+        if let brights = hiExtract.outputImage?.cropped(to: outputRect) {
+          redBlur.setValue(brights.clampedToExtent(), forKey: kCIInputImageKey)
+          redBlur.setValue(max(10.0, Double(outW) * 0.015), forKey: kCIInputRadiusKey)
+          if let blurredHalo = redBlur.outputImage?.cropped(to: outputRect) {
+            redTint.setValue(blurredHalo, forKey: kCIInputImageKey)
+            redTint.setValue(CIVector(x: 1.0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            redTint.setValue(CIVector(x: 0, y: 0.28, z: 0, w: 0), forKey: "inputGVector")
+            redTint.setValue(CIVector(x: 0, y: 0, z: 0.08, w: 0), forKey: "inputBVector")
+            redTint.setValue(
+              CIVector(x: 0, y: 0, z: 0, w: min(0.42, halationStrength * 0.95)),
+              forKey: "inputAVector"
+            )
+            if let redGlow = redTint.outputImage {
+              haloBlend.setValue(redGlow, forKey: kCIInputImageKey)
+              haloBlend.setValue(image, forKey: kCIInputBackgroundImageKey)
+              if let out = haloBlend.outputImage?.cropped(to: outputRect) {
+                image = out
+              }
+            }
+          }
+        }
+      } else if halationStrength > 0.08,
          let bloom = CIFilter(name: "CIBloom") {
         bloom.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
         bloom.setValue(max(8.0, outW * 0.014), forKey: kCIInputRadiusKey)
         bloom.setValue(min(0.85, halationStrength * 1.15), forKey: kCIInputIntensityKey)
         if let bloomed = bloom.outputImage?.cropped(to: outputRect) {
           image = bloomed
+        }
+      }
+
+      // 1E. Sony 3CCD Vertical Smear on hard-clipped bright lights / sunlight
+      if ccdVerticalSmear,
+         let clipExtract = CIFilter(name: "CIColorMatrix"),
+         let smearBlur = CIFilter(name: "CIMotionBlur"),
+         let smearAlpha = CIFilter(name: "CIColorMatrix"),
+         let smearBlend = CIFilter(name: "CIScreenBlendMode") {
+        clipExtract.setValue(image, forKey: kCIInputImageKey)
+        clipExtract.setValue(CIVector(x: 8.0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        clipExtract.setValue(CIVector(x: 0, y: 8.0, z: 0, w: 0), forKey: "inputGVector")
+        clipExtract.setValue(CIVector(x: 0, y: 0, z: 8.0, w: 0), forKey: "inputBVector")
+        clipExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        clipExtract.setValue(CIVector(x: -7.1, y: -7.1, z: -7.1, w: 0), forKey: "inputBiasVector")
+
+        if let clipped = clipExtract.outputImage?.cropped(to: outputRect) {
+          smearBlur.setValue(clipped.clampedToExtent(), forKey: kCIInputImageKey)
+          smearBlur.setValue(Double.pi / 2.0, forKey: kCIInputAngleKey)
+          smearBlur.setValue(max(55.0, Double(outH) * 0.18), forKey: kCIInputRadiusKey)
+          if let verticalStreak = smearBlur.outputImage?.cropped(to: outputRect) {
+            smearAlpha.setValue(verticalStreak, forKey: kCIInputImageKey)
+            smearAlpha.setValue(CIVector(x: 0.90, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            smearAlpha.setValue(CIVector(x: 0, y: 0.96, z: 0, w: 0), forKey: "inputGVector")
+            smearAlpha.setValue(CIVector(x: 0, y: 0, z: 1.0, w: 0), forKey: "inputBVector")
+            smearAlpha.setValue(CIVector(x: 0, y: 0, z: 0, w: 0.30), forKey: "inputAVector")
+            if let attenuated = smearAlpha.outputImage {
+              smearBlend.setValue(attenuated, forKey: kCIInputImageKey)
+              smearBlend.setValue(image, forKey: kCIInputBackgroundImageKey)
+              if let out = smearBlend.outputImage?.cropped(to: outputRect) {
+                image = out
+              }
+            }
+          }
         }
       }
 
@@ -478,19 +659,38 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         }
       }
 
-      // 6. Animated Film Grain or Dynamic Low-Light Chroma Noise (Hi8 / VHS)
-      let t = request.compositionTime.seconds
+      // 5B. Super 8mm Mechanical Shutter Exposure Flicker (±3% per frame)
+      if super8FilmEffects,
+         let flickerFilter = CIFilter(name: "CIColorMatrix") {
+        let flicker = 1.0 + sin(Double(frameIdx) * 1.93 + cos(Double(frameIdx) * 3.17)) * 0.032
+        flickerFilter.setValue(image, forKey: kCIInputImageKey)
+        flickerFilter.setValue(CIVector(x: flicker, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        flickerFilter.setValue(CIVector(x: 0, y: flicker, z: 0, w: 0), forKey: "inputGVector")
+        flickerFilter.setValue(CIVector(x: 0, y: 0, z: flicker, w: 0), forKey: "inputBVector")
+        flickerFilter.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        if let flickered = flickerFilter.outputImage?.cropped(to: outputRect) {
+          image = flickered
+        }
+      }
+
+      // 6. Animated Film Grain (Chunky 2.4x for Super 8mm) or Dynamic Low-Light Chroma Noise (Hi8 / VHS)
       if grainIntensity > 0.03,
          let noiseGen = CIFilter(name: "CIRandomGenerator")?.outputImage,
          let alphaAdjust = CIFilter(name: "CIColorMatrix"),
          let grainBlend = CIFilter(name: "CISoftLightBlendMode") {
         let shiftX = CGFloat((t * 317.0).truncatingRemainder(dividingBy: 500.0))
         let shiftY = CGFloat((t * 193.0).truncatingRemainder(dividingBy: 500.0))
+        let grainScale: CGFloat = super8FilmEffects ? 2.4 : 1.0
         let movedNoise = noiseGen
-          .transformed(by: CGAffineTransform(translationX: shiftX, y: shiftY))
+          .transformed(
+            by: CGAffineTransform(translationX: shiftX, y: shiftY)
+              .scaledBy(x: grainScale, y: grainScale)
+          )
           .cropped(to: outputRect)
 
-        let grainAlpha = min(0.28, grainIntensity * 0.34)
+        let grainAlpha = super8FilmEffects
+          ? min(0.42, grainIntensity * 0.95)
+          : min(0.28, grainIntensity * 0.34)
         alphaAdjust.setValue(movedNoise, forKey: kCIInputImageKey)
         if chromaBleedIntensity > 0.10 {
           // Dynamic RGB chroma speckle noise for Hi8/VHS low-light character
@@ -552,9 +752,47 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         }
       }
 
-      // 7. Pre-rendered Light Leak, 480i Interlaced Scanlines (alternating fields), & OSD/Date Stamp
+      // 6C. Continuous VHS-C Bottom/Top Head-Switching Edge Jitter
+      if usePanasonicOsd {
+        let frameIdx = Int((t * Double(targetFps)).rounded())
+        let jitterDir: CGFloat = (frameIdx % 2 == 0) ? 1.0 : -1.0
+        let bottomH = max(14.0, outH * 0.022)
+        // CoreImage origin (0,0) is bottom-left!
+        let bottomRect = CGRect(x: 0, y: 0, width: outW, height: bottomH)
+        let bottomShift = jitterDir * max(5.0, outW * 0.008)
+        let bottomStrip = image
+          .clampedToExtent()
+          .transformed(by: CGAffineTransform(translationX: bottomShift, y: 0))
+          .cropped(to: bottomRect)
+        image = bottomStrip.composited(over: image).cropped(to: outputRect)
+
+        let topH = max(6.0, outH * 0.009)
+        let topRect = CGRect(x: 0, y: outH - topH, width: outW, height: topH)
+        let topStrip = image
+          .clampedToExtent()
+          .transformed(by: CGAffineTransform(translationX: -bottomShift * 0.55, y: 0))
+          .cropped(to: topRect)
+        image = topStrip.composited(over: image).cropped(to: outputRect)
+      }
+
+      // 6D. Super 8mm Transient Dust Specks, Gate Hair, & Vertical Film Scratches
+      if super8FilmEffects,
+         let dustLayer = self.makeSuper8DustScratchOverlay(size: outputRect.size, frameIndex: frameIdx) {
+        image = dustLayer.composited(over: image).cropped(to: outputRect)
+      }
+
+      // 7. Pre-rendered MK1 Fisheye Hood, 16:9 Matte, Super 8 Film Gate, Light Leak, Scanlines, & OSD
+      if let hood = fisheyeHoodOverlay {
+        image = hood.composited(over: image).cropped(to: outputRect)
+      }
+      if let matte = letterboxOverlay {
+        image = matte.composited(over: image).cropped(to: outputRect)
+      }
       if let leak = lightLeakOverlay {
         image = leak.composited(over: image).cropped(to: outputRect)
+      }
+      if let super8Gate = super8GateOverlay {
+        image = super8Gate.composited(over: image).cropped(to: outputRect)
       }
       if let scanlines = scanlineOverlay {
         let isOddField = Int((t * Double(targetFps)).rounded()) % 2 == 1
@@ -655,6 +893,156 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     return CIImage(image: uiImage)
   }
 
+  /// Iconic Kodak Super 8mm overscan film-gate border with rounded corners
+  /// and the classic rectangular left sprocket perforation cutout.
+  private func makeSuper8FilmGateOverlay(size: CGSize) -> CIImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let uiImage = renderer.image { ctx in
+      let cg = ctx.cgContext
+      let leftMargin = size.width * 0.085
+      let rightMargin = size.width * 0.032
+      let topBottomMargin = size.height * 0.036
+      let cornerRadius = size.width * 0.048
+
+      let fullRect = CGRect(origin: .zero, size: size)
+      let gateRect = CGRect(
+        x: leftMargin,
+        y: topBottomMargin,
+        width: size.width - leftMargin - rightMargin,
+        height: size.height - topBottomMargin * 2.0
+      )
+
+      let path = UIBezierPath(rect: fullRect)
+      path.append(UIBezierPath(roundedRect: gateRect, cornerRadius: cornerRadius))
+      path.usesEvenOddFillRule = true
+
+      cg.saveGState()
+      cg.addPath(path.cgPath)
+      cg.setFillColor(UIColor(red: 0.03, green: 0.025, blue: 0.025, alpha: 1.0).cgColor)
+      cg.fillPath(using: .evenOdd)
+      cg.restoreGState()
+
+      // Left sprocket perforation hole (centered vertically in the left film margin)
+      let sprocketW = leftMargin * 0.62
+      let sprocketH = size.height * 0.145
+      let sprocketRect = CGRect(
+        x: leftMargin * 0.44 - sprocketW * 0.5,
+        y: size.height * 0.5 - sprocketH * 0.5,
+        width: sprocketW,
+        height: sprocketH
+      )
+      let sprocketPath = UIBezierPath(
+        roundedRect: sprocketRect,
+        cornerRadius: sprocketW * 0.24
+      )
+      cg.setFillColor(UIColor(red: 1.0, green: 0.91, blue: 0.78, alpha: 0.85).cgColor)
+      cg.addPath(sprocketPath.cgPath)
+      cg.fillPath()
+    }
+    return CIImage(image: uiImage)
+  }
+
+  /// Renders subtle per-frame transient celluloid dust specks & vertical hairline film scratches.
+  private func makeSuper8DustScratchOverlay(size: CGSize, frameIndex: Int) -> CIImage? {
+    let smallSize = CGSize(
+      width: max(240, (size.width * 0.35).rounded()),
+      height: max(320, (size.height * 0.35).rounded())
+    )
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: smallSize, format: format)
+    let uiImage = renderer.image { ctx in
+      let cg = ctx.cgContext
+
+      // Deterministic hash per frame for organic dust & occasional vertical scratch
+      func hash(_ n: Int) -> Double {
+        let x = sin(Double(n) * 12.9898 + 78.233) * 43758.5453
+        return x - floor(x)
+      }
+
+      // Faint vertical celluloid scratch drifting gently across frames
+      if hash(frameIndex / 3 + 17) > 0.38 {
+        let sx = CGFloat(0.18 + hash(frameIndex / 5 + 31) * 0.72) * smallSize.width
+        let alpha = CGFloat(0.10 + hash(frameIndex + 7) * 0.16)
+        cg.setStrokeColor(UIColor(white: hash(frameIndex) > 0.5 ? 0.95 : 0.08, alpha: alpha).cgColor)
+        cg.setLineWidth(1.0)
+        cg.move(to: CGPoint(x: sx, y: 0))
+        cg.addLine(to: CGPoint(x: sx + CGFloat(hash(frameIndex + 3) - 0.5) * 2.0, y: smallSize.height))
+        cg.strokePath()
+      }
+
+      // 3 transient single-frame black/white dust specks
+      for i in 0..<3 {
+        let seed = frameIndex * 13 + i * 7
+        if hash(seed) > 0.45 {
+          let dx = CGFloat(0.14 + hash(seed + 1) * 0.78) * smallSize.width
+          let dy = CGFloat(0.08 + hash(seed + 2) * 0.84) * smallSize.height
+          let r = CGFloat(0.8 + hash(seed + 3) * 1.8)
+          let isWhite = hash(seed + 4) > 0.45
+          cg.setFillColor(
+            UIColor(white: isWhite ? 0.96 : 0.05, alpha: CGFloat(0.30 + hash(seed + 5) * 0.35)).cgColor
+          )
+          cg.fillEllipse(in: CGRect(x: dx, y: dy, width: r, height: r * 1.25))
+        }
+      }
+    }
+    guard let ci = CIImage(image: uiImage) else { return nil }
+    let sx = size.width / smallSize.width
+    let sy = size.height / smallSize.height
+    return ci.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+  }
+
+  /// Indie-cinema 16:9 black letterbox bars (12.5% top & bottom) inside a 4:3 Canon XL1 frame.
+  private func makeLetterboxOverlay(size: CGSize) -> CIImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let uiImage = renderer.image { ctx in
+      let cg = ctx.cgContext
+      let barH = (size.height * 0.125).rounded()
+      cg.setFillColor(UIColor.black.cgColor)
+      cg.fill(CGRect(x: 0, y: 0, width: size.width, height: barH))
+      cg.fill(CGRect(x: 0, y: size.height - barH, width: size.width, height: barH))
+    }
+    return CIImage(image: uiImage)
+  }
+
+  /// Iconic Century Optics MK1 Death Lens heavy black circular corner vignette for VX1000 4:3.
+  private func makeFisheyeHoodOverlay(size: CGSize) -> CIImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let uiImage = renderer.image { ctx in
+      let cg = ctx.cgContext
+      let cs = CGColorSpaceCreateDeviceRGB()
+      let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+      let outerRadius = hypot(size.width, size.height) * 0.52
+      let colors = [
+        UIColor(white: 0.0, alpha: 0.0).cgColor,
+        UIColor(white: 0.0, alpha: 0.0).cgColor,
+        UIColor(white: 0.0, alpha: 0.88).cgColor,
+        UIColor(white: 0.0, alpha: 1.0).cgColor,
+      ] as CFArray
+      if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.72, 0.87, 1.0]) {
+        cg.drawRadialGradient(
+          grad,
+          startCenter: center,
+          startRadius: 0,
+          endCenter: center,
+          endRadius: outerRadius,
+          options: [.drawsAfterEndLocation]
+        )
+      }
+    }
+    return CIImage(image: uiImage)
+  }
+
   private func makeLightLeakOverlay(size: CGSize, intensity: Double) -> CIImage? {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1.0
@@ -742,6 +1130,48 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       // Bottom-left: Classic Sony date & time stamp
       if let stamp = dateTimeText, !stamp.isEmpty {
         let attrStamp = NSAttributedString(string: stamp, attributes: whiteAttrs)
+        let stampSize = attrStamp.size()
+        let stampOrigin = CGPoint(x: margin, y: size.height - stampSize.height - margin)
+        attrStamp.draw(at: stampOrigin)
+      }
+    }
+    return CIImage(image: uiImage)
+  }
+
+  /// Authentic 1990s Panasonic Palmcorder VHS-C pixelated OSD:
+  /// yellow-white text with thick black outline (e.g. "DEC. 21 2026" & SP/SLP).
+  private func makePanasonicOsdOverlay(
+    size: CGSize,
+    tapeMode: String,
+    dateTimeText: String?
+  ) -> CIImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let uiImage = renderer.image { _ in
+      let margin = size.width * 0.045
+      let fontSize = max(24.0, size.width * 0.035)
+      let font = UIFont(name: "Courier-Bold", size: fontSize)
+        ?? UIFont.monospacedSystemFont(ofSize: fontSize, weight: .black)
+
+      let outlinedYellowAttrs: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: UIColor(red: 1.0, green: 0.95, blue: 0.69, alpha: 0.98),
+        .strokeColor: UIColor.black,
+        .strokeWidth: -5.0,
+      ]
+
+      // Top-left: "SP  VHS-C" or "SLP  VHS-C"
+      let modeText = NSAttributedString(
+        string: "\(tapeMode)  VHS-C",
+        attributes: outlinedYellowAttrs
+      )
+      modeText.draw(at: CGPoint(x: margin, y: margin))
+
+      // Bottom-left: Classic Panasonic outlined date & time ("DEC. 21 2026")
+      if let stamp = dateTimeText, !stamp.isEmpty {
+        let attrStamp = NSAttributedString(string: stamp, attributes: outlinedYellowAttrs)
         let stampSize = attrStamp.size()
         let stampOrigin = CGPoint(x: margin, y: size.height - stampSize.height - margin)
         attrStamp.draw(at: stampOrigin)

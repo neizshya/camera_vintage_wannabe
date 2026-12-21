@@ -19,6 +19,10 @@ class VintageCamera extends Equatable {
     this.scanlineIntensity = 0.0,
     this.chromaBleedIntensity = 0.0,
     this.useSonyOsd = false,
+    this.usePanasonicOsd = false,
+    this.ccdVerticalSmear = false,
+    this.frameModeMotionBlur = false,
+    this.super8FilmEffects = false,
     this.isCamcorder = false,
     this.hasPolaroidFrame = false,
     this.defaultDateStamp = false,
@@ -48,6 +52,19 @@ class VintageCamera extends Equatable {
 
   /// Classic white/green pixel Sony Handycam OSD (SP, battery bar, date/time) in video mode.
   final bool useSonyOsd;
+
+  /// Classic yellow/white black-outlined Panasonic Palmcorder OSD (JAN. 15 1998, SP/SLP) + VHS head-switching jitter.
+  final bool usePanasonicOsd;
+
+  /// Early 3CCD vertical bright-light smear streak on clipped specular highlights (Sony DCR-VX1000).
+  final bool ccdVerticalSmear;
+
+  /// Canon XL1 progressive Frame Mode subtle temporal motion blur trail (24p/30p cinema feel).
+  final bool frameModeMotionBlur;
+
+  /// Kodak Super 8mm celluloid effects: gate weave (±1-2px), exposure flicker (±3%),
+  /// chunky 8mm grain, red-orange halation, dust/scratches, and 4:3 overscan sprocket mask.
+  final bool super8FilmEffects;
   final bool isCamcorder;
   final bool hasPolaroidFrame;
   final bool defaultDateStamp;
@@ -79,6 +96,10 @@ class VintageCamera extends Equatable {
         scanlineIntensity,
         chromaBleedIntensity,
         useSonyOsd,
+        usePanasonicOsd,
+        ccdVerticalSmear,
+        frameModeMotionBlur,
+        super8FilmEffects,
         isCamcorder,
         hasPolaroidFrame,
         defaultDateStamp,

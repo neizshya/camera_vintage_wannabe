@@ -97,7 +97,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         initialFlashMode: target.flashMode,
         enableAudio: target.isVideoMode,
         resolutionPreset: _resolutionForState(target),
-        fps: target.isVideoMode ? target.videoFps.value : null,
+        fps: target.isVideoMode ? target.videoFps.hardwareCaptureFps : null,
       );
       emit(
         target.copyWith(
@@ -265,7 +265,24 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
 
     FilmStock nextFilm = state.selectedFilm;
-    if (!state.isVideoMode) {
+    if (state.isVideoMode) {
+      if (nextCamera.id == VintagePresets.sonyHandycamHi8.id &&
+          !VintagePresets.sonyHi8Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.hi8Tape;
+      } else if (nextCamera.id == VintagePresets.panasonicVhsC.id &&
+          !VintagePresets.panasonicVhsCFilms.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.vhsSpTape;
+      } else if (nextCamera.id == VintagePresets.sonyVx1000.id &&
+          !VintagePresets.sonyVx1000Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.miniDv3Ccd;
+      } else if (nextCamera.id == VintagePresets.canonXl1.id &&
+          !VintagePresets.canonXl1Films.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.xl1FrameMode;
+      } else if (nextCamera.id == VintagePresets.super8Cine.id &&
+          !VintagePresets.super8CineFilms.contains(state.selectedFilm)) {
+        nextFilm = VintagePresets.super8Kodachrome40;
+      }
+    } else {
       final isBodySpecificFilm =
           VintagePresets.canonEos300Films.contains(state.selectedFilm) ||
               VintagePresets.nikonFm2nFilms.contains(state.selectedFilm) ||
@@ -439,7 +456,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         currentFlashMode: state.flashMode,
         enableAudio: state.isVideoMode,
         resolutionPreset: _resolutionForState(state),
-        fps: state.isVideoMode ? state.videoFps.value : null,
+        fps: state.isVideoMode ? state.videoFps.hardwareCaptureFps : null,
       );
       emit(state.copyWith(status: CameraStatus.ready, clearError: true));
     } catch (e) {

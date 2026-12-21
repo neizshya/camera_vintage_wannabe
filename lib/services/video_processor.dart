@@ -46,6 +46,9 @@ class VideoProcessor {
     final minStr = recordedAt.minute.toString().padLeft(2, '0');
     final sonyOsdDateTime =
         '$monthLabel $dd ${recordedAt.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm';
+    final panasonicOsdDateTime =
+        '$monthLabel. $dd ${recordedAt.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm';
+    final panasonicTapeMode = film.id == 'tape_vhs_slp' ? 'SLP' : 'SP';
 
     try {
       final renderedPath = await _channel.invokeMethod<String>(
@@ -63,16 +66,26 @@ class VideoProcessor {
           'lightLeakIntensity': filter.lightLeakIntensity,
           'scanlineIntensity': filter.scanlineIntensity,
           'softness': filter.softness,
+          'clarityBoost': filter.clarityBoost,
+          'barrelDistortion': filter.barrelDistortion,
+          'chromaticAberration': filter.chromaticAberration,
           'halationStrength': filter.halationStrength,
           'chromaBleedIntensity': filter.chromaBleedIntensity,
           'tapeGlitchIntensity': filter.tapeGlitchIntensity,
+          'ccdVerticalSmear': filter.ccdVerticalSmear,
+          'frameModeMotionBlur': filter.frameModeMotionBlur,
+          'letterbox16x9Matte': filter.letterbox16x9Matte,
+          'super8FilmEffects': filter.super8FilmEffects,
           'useSonyOsd': filter.useSonyOsd,
+          'usePanasonicOsd': filter.usePanasonicOsd,
+          'panasonicTapeMode': panasonicTapeMode,
           'portraitAspectRatio': filter.portraitAspectRatio,
           'targetShortEdge': resolution.shortEdge,
           'targetFps': fps.value,
           'showDateStamp': filter.showDateStamp,
           'dateStampText': dateStampText,
           'sonyOsdDateTime': sonyOsdDateTime,
+          'panasonicOsdDateTime': panasonicOsdDateTime,
           'cameraMake': camera.make,
           'cameraModel': camera.name,
           'lensModel': lens.name,

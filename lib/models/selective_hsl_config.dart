@@ -154,6 +154,16 @@ class SelectiveHslConfig extends Equatable {
     vibranceBoost: 0.08,
   );
 
+  /// Panasonic VHS-C Palmcorder analog composite HSL profile:
+  /// - Medium muted saturation with outdoor skies shifting slightly toward greenish-cyan
+  static const SelectiveHslConfig panasonicVhsC = SelectiveHslConfig(
+    greenHueShiftDeg: 8.0,
+    greenSaturationScale: 0.90,
+    blueHueShiftDeg: -12.0,
+    blueSaturationScale: 0.88,
+    vibranceBoost: -0.08,
+  );
+
   final double greenHueShiftDeg;
   final double greenSaturationScale;
   final double yellowHueShiftDeg;

@@ -29,6 +29,7 @@ class FilmStock extends Equatable {
     this.verticalDoorLightLeak = false,
     this.polaroidChemistryArtifacts = false,
     this.roughFilmMaskBorder = false,
+    this.letterbox16x9Matte = false,
     this.tapeGlitchIntensity = 0.0,
     this.selectiveHsl,
   });
@@ -82,6 +83,9 @@ class FilmStock extends Equatable {
   /// Adds an authentic rough, slightly asymmetric black 6x6 plastic film-gate mask border (Holga 120N).
   final bool roughFilmMaskBorder;
 
+  /// Adds indie-cinema 16:9 black letterbox bars top & bottom inside a 4:3 frame (Canon XL1).
+  final bool letterbox16x9Matte;
+
   /// Occasional 8mm/VHS magnetic tape tracking static glitch intensity (0.0–1.0).
   final double tapeGlitchIntensity;
 
@@ -112,6 +116,7 @@ class FilmStock extends Equatable {
         verticalDoorLightLeak,
         polaroidChemistryArtifacts,
         roughFilmMaskBorder,
+        letterbox16x9Matte,
         tapeGlitchIntensity,
         selectiveHsl,
       ];

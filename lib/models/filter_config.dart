@@ -17,10 +17,15 @@ class FilterConfig extends Equatable {
     this.verticalDoorLightLeak = false,
     this.polaroidChemistryArtifacts = false,
     this.roughFilmMaskBorder = false,
+    this.letterbox16x9Matte = false,
     required this.scanlineIntensity,
     this.chromaBleedIntensity = 0.0,
     this.tapeGlitchIntensity = 0.0,
     this.useSonyOsd = false,
+    this.usePanasonicOsd = false,
+    this.ccdVerticalSmear = false,
+    this.frameModeMotionBlur = false,
+    this.super8FilmEffects = false,
     required this.softness,
     this.ortonGlowStrength = 0.0,
     required this.clarityBoost,
@@ -79,12 +84,17 @@ class FilterConfig extends Equatable {
       verticalDoorLightLeak: film.verticalDoorLightLeak,
       polaroidChemistryArtifacts: film.polaroidChemistryArtifacts,
       roughFilmMaskBorder: film.roughFilmMaskBorder,
+      letterbox16x9Matte: film.letterbox16x9Matte,
       scanlineIntensity: camera.scanlineIntensity.clamp(0.0, 1.0).toDouble(),
       chromaBleedIntensity:
           camera.chromaBleedIntensity.clamp(0.0, 1.0).toDouble(),
       tapeGlitchIntensity:
           film.tapeGlitchIntensity.clamp(0.0, 1.0).toDouble(),
       useSonyOsd: camera.useSonyOsd,
+      usePanasonicOsd: camera.usePanasonicOsd,
+      ccdVerticalSmear: camera.ccdVerticalSmear,
+      frameModeMotionBlur: camera.frameModeMotionBlur,
+      super8FilmEffects: camera.super8FilmEffects,
       softness: lens.softness.clamp(0.0, 1.0).toDouble(),
       ortonGlowStrength: lens.ortonGlowStrength.clamp(0.0, 0.4).toDouble(),
       clarityBoost: lens.clarityBoost.clamp(0.0, 0.5).toDouble(),
@@ -93,7 +103,7 @@ class FilterConfig extends Equatable {
       holgaSweetSpotOptics: lens.holgaSweetSpotOptics,
       chromaticAberration: lens.chromaticAberration.clamp(0.0, 1.0).toDouble(),
       sicFlareStrength: lens.sicFlareStrength.clamp(0.0, 1.0).toDouble(),
-      barrelDistortion: lens.barrelDistortion.clamp(0.0, 0.06).toDouble(),
+      barrelDistortion: lens.barrelDistortion.clamp(0.0, 0.50).toDouble(),
       shadowLift:
           (film.shadowLift + polaroidFadeBoost).clamp(0.0, 0.32).toDouble(),
       highlightCeiling: film.highlightCeiling.clamp(0.85, 1.0).toDouble(),
@@ -124,10 +134,15 @@ class FilterConfig extends Equatable {
   final bool verticalDoorLightLeak;
   final bool polaroidChemistryArtifacts;
   final bool roughFilmMaskBorder;
+  final bool letterbox16x9Matte;
   final double scanlineIntensity;
   final double chromaBleedIntensity;
   final double tapeGlitchIntensity;
   final bool useSonyOsd;
+  final bool usePanasonicOsd;
+  final bool ccdVerticalSmear;
+  final bool frameModeMotionBlur;
+  final bool super8FilmEffects;
   final double softness;
   final double ortonGlowStrength;
   final double clarityBoost;
@@ -189,10 +204,15 @@ class FilterConfig extends Equatable {
         verticalDoorLightLeak,
         polaroidChemistryArtifacts,
         roughFilmMaskBorder,
+        letterbox16x9Matte,
         scanlineIntensity,
         chromaBleedIntensity,
         tapeGlitchIntensity,
         useSonyOsd,
+        usePanasonicOsd,
+        ccdVerticalSmear,
+        frameModeMotionBlur,
+        super8FilmEffects,
         softness,
         ortonGlowStrength,
         clarityBoost,
