@@ -1,12 +1,19 @@
 package com.neizshya.vintage_camera
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -44,6 +51,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,6 +103,69 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 renderVintageVideo(sourcePath, outputPath, args, result)
+            }
+            "saveMediaToGallery" -> {
+                val args = call.arguments as? Map<*, *>
+                val filePath = args?.get("filePath") as? String
+                val isVideo = (args?.get("isVideo") as? Boolean) ?: false
+                if (filePath.isNullOrEmpty()) {
+                    result.error("INVALID_ARGS", "Missing filePath", null)
+                    return
+                }
+                Thread {
+                    try {
+                        saveMediaToAndroidGallery(filePath, isVideo)
+                        mainHandler.post { result.success(true) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("SAVE_FAILED", e.localizedMessage ?: e.toString(), null)
+                        }
+                    }
+                }.start()
+            }
+            "decodePhotoToRgba" -> {
+                val args = call.arguments as? Map<*, *>
+                val sourcePath = args?.get("sourcePath") as? String
+                val outputRawPath = args?.get("outputRawPath") as? String
+                val maxLongEdge = (args?.get("maxLongEdge") as? Number)?.toInt() ?: 2048
+                if (sourcePath.isNullOrEmpty() || outputRawPath.isNullOrEmpty()) {
+                    result.error("INVALID_ARGS", "Missing decode paths", null)
+                    return
+                }
+                Thread {
+                    try {
+                        val dims = decodePhotoToRgba(sourcePath, outputRawPath, maxLongEdge)
+                        mainHandler.post { result.success(dims) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("DECODE_FAILED", e.localizedMessage ?: e.toString(), null)
+                        }
+                    }
+                }.start()
+            }
+            "encodeRgbaToJpeg" -> {
+                val args = call.arguments as? Map<*, *>
+                val rawPath = args?.get("rawPath") as? String
+                val outputPath = args?.get("outputPath") as? String
+                val width = (args?.get("width") as? Number)?.toInt() ?: 0
+                val height = (args?.get("height") as? Number)?.toInt() ?: 0
+                val quality = (((args?.get("quality") as? Number)?.toDouble() ?: 0.92) * 100.0)
+                    .roundToInt()
+                    .coerceIn(50, 100)
+                if (rawPath.isNullOrEmpty() || outputPath.isNullOrEmpty() || width <= 0 || height <= 0) {
+                    result.error("INVALID_ARGS", "Missing encode args", null)
+                    return
+                }
+                Thread {
+                    try {
+                        encodeRgbaToJpeg(rawPath, width, height, outputPath, quality)
+                        mainHandler.post { result.success(true) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("ENCODE_FAILED", e.localizedMessage ?: e.toString(), null)
+                        }
+                    }
+                }.start()
             }
             else -> result.notImplemented()
         }
@@ -216,6 +288,194 @@ class MainActivity : FlutterActivity() {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    // MARK: - Fast Native Hardware JPEG Decode / Encode (RGBA8888)
+
+    private fun decodePhotoToRgba(
+        sourcePath: String,
+        outputRawPath: String,
+        maxLongEdge: Int
+    ): Map<String, Int> {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourcePath, bounds)
+        val origLong = max(bounds.outWidth, bounds.outHeight)
+        if (origLong <= 0) {
+            throw IllegalStateException("Unable to read JPEG dimensions")
+        }
+
+        var sampleSize = 1
+        val minTarget = (maxLongEdge * 0.85).toInt()
+        while (origLong / (sampleSize * 2) >= minTarget) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        var bitmap = BitmapFactory.decodeFile(sourcePath, decodeOpts)
+            ?: throw IllegalStateException("BitmapFactory failed to decode $sourcePath")
+
+        val matrix = Matrix()
+        var needsTransform = false
+        try {
+            val exif = ExifInterface(sourcePath)
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> {
+                    matrix.postRotate(90f)
+                    needsTransform = true
+                }
+                ExifInterface.ORIENTATION_ROTATE_180 -> {
+                    matrix.postRotate(180f)
+                    needsTransform = true
+                }
+                ExifInterface.ORIENTATION_ROTATE_270 -> {
+                    matrix.postRotate(270f)
+                    needsTransform = true
+                }
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> {
+                    matrix.postScale(-1f, 1f)
+                    needsTransform = true
+                }
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                    matrix.postScale(1f, -1f)
+                    needsTransform = true
+                }
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                    needsTransform = true
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.postScale(-1f, 1f)
+                    needsTransform = true
+                }
+            }
+        } catch (_: Exception) {
+            // Proceed without orientation transform if EXIF cannot be read.
+        }
+
+        val currentLong = max(bitmap.width, bitmap.height)
+        if (currentLong > maxLongEdge) {
+            val scale = maxLongEdge.toFloat() / currentLong.toFloat()
+            matrix.postScale(scale, scale)
+            needsTransform = true
+        }
+
+        if (needsTransform || bitmap.config != Bitmap.Config.ARGB_8888) {
+            val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (transformed !== bitmap) {
+                bitmap.recycle()
+                bitmap = transformed
+            }
+            if (bitmap.config != Bitmap.Config.ARGB_8888) {
+                val argb = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                bitmap.recycle()
+                bitmap = argb
+            }
+        }
+
+        val width = bitmap.width
+        val height = bitmap.height
+        val buffer = ByteBuffer.allocate(width * height * 4)
+        bitmap.copyPixelsToBuffer(buffer)
+        bitmap.recycle()
+
+        File(outputRawPath).writeBytes(buffer.array())
+        return mapOf("width" to width, "height" to height)
+    }
+
+    private fun encodeRgbaToJpeg(
+        rawPath: String,
+        width: Int,
+        height: Int,
+        outputPath: String,
+        quality: Int
+    ) {
+        val rawBytes = File(rawPath).readBytes()
+        val expected = width * height * 4
+        if (rawBytes.size != expected) {
+            throw IllegalStateException("Unexpected RGBA buffer size: ${rawBytes.size} vs $expected")
+        }
+
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rawBytes))
+            FileOutputStream(outputPath).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+                    throw IllegalStateException("Bitmap.compress failed")
+                }
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    // MARK: - Reliable Scoped-Storage Android MediaStore Saver (API 24–36+)
+
+    private fun saveMediaToAndroidGallery(filePath: String, isVideo: Boolean) {
+        val srcFile = File(filePath)
+        if (!srcFile.exists()) {
+            throw IllegalStateException("File hasil kamera tidak ditemukan: $filePath")
+        }
+
+        val mimeType = if (isVideo) "video/mp4" else "image/jpeg"
+        val displayName = srcFile.name
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val relativePath = if (isVideo) {
+                "${Environment.DIRECTORY_MOVIES}/VintageCamera"
+            } else {
+                "${Environment.DIRECTORY_DCIM}/VintageCamera"
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val resolver = applicationContext.contentResolver
+            val uri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("MediaStore gagal membuat entry galeri.")
+
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    srcFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                } ?: throw IllegalStateException("Gagal membuka output stream MediaStore.")
+
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, publishValues, null, null)
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        } else {
+            val baseDir = Environment.getExternalStoragePublicDirectory(
+                if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DCIM
+            )
+            val targetDir = File(baseDir, "VintageCamera")
+            if (!targetDir.exists()) targetDir.mkdirs()
+            val destFile = File(targetDir, displayName)
+            srcFile.copyTo(destFile, overwrite = true)
+            MediaScannerConnection.scanFile(
+                applicationContext,
+                arrayOf(destFile.absolutePath),
+                arrayOf(mimeType),
+                null
+            )
         }
     }
 

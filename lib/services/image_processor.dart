@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
@@ -19,7 +20,13 @@ import '../models/selective_hsl_config.dart';
 class ImageProcessor {
   const ImageProcessor();
 
-  static const int _maxLongEdge = 3024;
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'com.neizshya.vintagecamera/metadata',
+  );
+
+  static const int _maxLongEdge = 2048;
+  static const int _jpegQuality = 92;
+  static const int _lutSize = 17;
 
   Future<String> processFile({
     required String sourcePath,
@@ -29,6 +36,62 @@ class ImageProcessor {
     final tempDir = await getTemporaryDirectory();
     final timestamp = capturedAt.millisecondsSinceEpoch;
     final outputPath = '${tempDir.path}/vintage_$timestamp.jpg';
+    final rawInPath = '${tempDir.path}/vintage_in_$timestamp.rgba';
+    final rawOutPath = '${tempDir.path}/vintage_out_$timestamp.rgba';
+
+    try {
+      final decoded = await _nativeChannel.invokeMapMethod<String, dynamic>(
+        'decodePhotoToRgba',
+        <String, Object>{
+          'sourcePath': sourcePath,
+          'outputRawPath': rawInPath,
+          'maxLongEdge': _maxLongEdge,
+        },
+      );
+
+      final width = (decoded?['width'] as num?)?.toInt() ?? 0;
+      final height = (decoded?['height'] as num?)?.toInt() ?? 0;
+      if (width > 0 && height > 0) {
+        final (outW, outH) = await Isolate.run(() {
+          final inBytes = File(rawInPath).readAsBytesSync();
+          final source = img.Image.fromBytes(
+            width: width,
+            height: height,
+            bytes: inBytes.buffer,
+            bytesOffset: inBytes.offsetInBytes,
+            numChannels: 4,
+            format: img.Format.uint8,
+            order: img.ChannelOrder.rgba,
+          );
+          final processed = _processWorkingImage(
+            working: source,
+            filter: filter,
+            capturedAt: capturedAt,
+          );
+          File(rawOutPath).writeAsBytesSync(_rgbaBytes(processed), flush: true);
+          return (processed.width, processed.height);
+        });
+
+        await _nativeChannel.invokeMethod<bool>(
+          'encodeRgbaToJpeg',
+          <String, Object>{
+            'rawPath': rawOutPath,
+            'width': outW,
+            'height': outH,
+            'outputPath': outputPath,
+            'quality': _jpegQuality / 100.0,
+          },
+        );
+        return outputPath;
+      }
+    } on MissingPluginException {
+      // Fall back to pure-Dart JPEG decode/encode in tests or unsupported targets.
+    } on PlatformException {
+      // Fall back to pure-Dart pipeline if native codec encounters an edge case.
+    } finally {
+      _tryDeleteFile(rawInPath);
+      _tryDeleteFile(rawOutPath);
+    }
 
     await Isolate.run(() {
       final rawBytes = File(sourcePath).readAsBytesSync();
@@ -43,6 +106,15 @@ class ImageProcessor {
     return outputPath;
   }
 
+  static void _tryDeleteFile(String path) {
+    try {
+      final f = File(path);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {
+      // Ignore temp file cleanup errors.
+    }
+  }
+
   /// Pure synchronous analog pipeline suitable for isolates and unit tests.
   static Uint8List processBytes({
     required Uint8List bytes,
@@ -55,93 +127,140 @@ class ImageProcessor {
     }
 
     var working = img.bakeOrientation(decoded);
-    working = _cropToAspectRatio(working, filter.portraitAspectRatio);
-    working = _resizeIfNeeded(working, _maxLongEdge);
+    working = _processWorkingImage(
+      working: working,
+      filter: filter,
+      capturedAt: capturedAt,
+    );
+
+    return Uint8List.fromList(img.encodeJpg(working, quality: _jpegQuality));
+  }
+
+  static img.Image _processWorkingImage({
+    required img.Image working,
+    required FilterConfig filter,
+    required DateTime capturedAt,
+  }) {
+    var current = _cropToAspectRatio(working, filter.portraitAspectRatio);
+    current = _resizeIfNeeded(current, _maxLongEdge);
+    current = _ensureRgba8(current);
 
     // Lens MTF profile: Holga 30% sweet spot + dreamy radial/swirl blur,
     // plastic 1-element (QuickSnap), sharp-center/smeary-corner (Mju-II / Lomo),
     // Sonnar (Contax T2), global softness (Polaroid / EOS), or Nikkor/Zeiss clarity.
     if (filter.holgaSweetSpotOptics) {
-      working = _applyHolgaSweetSpotOptics(working);
+      current = _applyHolgaSweetSpotOptics(current);
     } else if (filter.softness > 0.04 && filter.smearyCornerStrength > 0.01) {
-      working = _applyPlasticLensOptics(
-        working,
+      current = _applyPlasticLensOptics(
+        current,
         filter.softness,
         filter.smearyCornerStrength,
       );
     } else if (filter.smearyCornerStrength > 0.01) {
-      working = _applyMjuSmearyOptics(working, filter.smearyCornerStrength);
+      current = _applyMjuSmearyOptics(current, filter.smearyCornerStrength);
     } else if (filter.centerWeightedSharpness) {
-      working = _applyCenterWeightedOptics(working);
+      current = _applyCenterWeightedOptics(current);
     } else if (filter.softness > 0.04) {
-      working = _applyMicroSoftness(working, filter.softness);
+      current = _applyMicroSoftness(current, filter.softness);
     } else if (filter.clarityBoost > 0.02) {
-      working = _applyMicroClarity(working, filter.clarityBoost);
+      current = _applyMicroClarity(current, filter.clarityBoost);
     }
 
     // Whole-frame soft Orton / diffusion glow (e.g. Polaroid 600 116mm f/11 dreamy spread).
     if (filter.ortonGlowStrength > 0.01) {
-      working = _applyOrtonDiffusionGlow(working, filter.ortonGlowStrength);
+      current = _applyOrtonDiffusionGlow(current, filter.ortonGlowStrength);
     }
 
     // Precompute specular highlight bloom (for halation and/or Nikon SIC ghost flare).
     final _BloomField? bloom =
         (filter.halationStrength > 0.04 || filter.sicFlareStrength > 0.04)
-            ? _computeHalationBloom(working, filter)
+            ? _computeHalationBloom(current, filter)
             : null;
 
-    // Clone source when optical barrel distortion or edge CA needs offset sampling.
+    // Copy flat RGBA bytes when optical barrel distortion or edge CA needs offset sampling.
     final bool needsOpticalSource =
         filter.chromaticAberration > 0.04 || filter.barrelDistortion > 0.001;
-    final img.Image? opticalSource = needsOpticalSource ? working.clone() : null;
+    final Uint8List? opticalBytes =
+        needsOpticalSource ? Uint8List.fromList(_rgbaBytes(current)) : null;
 
     _applyAnalogFilmPass(
-      target: working,
-      opticalSource: opticalSource,
+      target: current,
+      opticalBytes: opticalBytes,
       bloom: bloom,
       filter: filter,
       capturedAt: capturedAt,
     );
 
     if (filter.showDateStamp) {
-      _drawRetroDateStamp(working, capturedAt, filter.dateStampColorValue);
+      _drawRetroDateStamp(current, capturedAt, filter.dateStampColorValue);
     }
 
     if (filter.roughFilmMaskBorder) {
-      _applyRoughHolgaFilmBorder(working);
+      _applyRoughHolgaFilmBorder(current);
     }
 
     if (filter.hasPolaroidFrame) {
-      working = _applyPolaroidFrame(working);
+      current = _applyPolaroidFrame(current);
     }
 
-    return Uint8List.fromList(img.encodeJpg(working, quality: 96));
+    return current;
   }
+
+  static img.Image _ensureRgba8(img.Image source) {
+    final expectedLen = source.width * source.height * 4;
+    if (source.numChannels == 4 &&
+        source.format == img.Format.uint8 &&
+        source.data != null &&
+        source.data!.toUint8List().length == expectedLen) {
+      return source;
+    }
+    return source.convert(
+      format: img.Format.uint8,
+      numChannels: 4,
+      alpha: 255,
+    );
+  }
+
+  static Uint8List _rgbaBytes(img.Image image) => image.data!.toUint8List();
+
+  static int _clampByte(int v) => v < 0 ? 0 : (v > 255 ? 255 : v);
 
   /// Gently reduces harsh smartphone digital oversharpening via a 3x3 cross blend.
   static img.Image _applyMicroSoftness(img.Image source, double softness) {
     final mix = (softness * 0.50).clamp(0.0, 0.45);
     final invMix = 1.0 - mix;
+    final mixOver6 = mix / 6.0;
     final width = source.width;
     final height = source.height;
+    final src = _rgbaBytes(source);
     final out = source.clone();
+    final dst = _rgbaBytes(out);
+    final rowStride = width << 2;
 
     for (var y = 1; y < height - 1; y++) {
+      final row = y * rowStride;
+      final rowUp = row - rowStride;
+      final rowDn = row + rowStride;
       for (var x = 1; x < width - 1; x++) {
-        final c = source.getPixel(x, y);
-        final l = source.getPixel(x - 1, y);
-        final r = source.getPixel(x + 1, y);
-        final t = source.getPixel(x, y - 1);
-        final b = source.getPixel(x, y + 1);
+        final i = row + (x << 2);
+        final iL = i - 4;
+        final iR = i + 4;
+        final iT = rowUp + (x << 2);
+        final iB = rowDn + (x << 2);
 
-        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
-        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
-        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+        final cR = src[i];
+        final cG = src[i + 1];
+        final cB = src[i + 2];
 
-        out.getPixel(x, y)
-          ..r = (c.r * invMix + avgR * mix).round()
-          ..g = (c.g * invMix + avgG * mix).round()
-          ..b = (c.b * invMix + avgB * mix).round();
+        final sumR = (cR << 1) + src[iL] + src[iR] + src[iT] + src[iB];
+        final sumG =
+            (cG << 1) + src[iL + 1] + src[iR + 1] + src[iT + 1] + src[iB + 1];
+        final sumB =
+            (cB << 1) + src[iL + 2] + src[iR + 2] + src[iT + 2] + src[iB + 2];
+
+        dst[i] = (cR * invMix + sumR * mixOver6 + 0.5).toInt();
+        dst[i + 1] = (cG * invMix + sumG * mixOver6 + 0.5).toInt();
+        dst[i + 2] = (cB * invMix + sumB * mixOver6 + 0.5).toInt();
       }
     }
     return out;
@@ -150,23 +269,27 @@ class ImageProcessor {
   /// Dreamy whole-frame Orton / diffusion glow (medium radius, 10%–16% opacity)
   /// characteristic of single-element plastic Polaroid 600 optics.
   static img.Image _applyOrtonDiffusionGlow(img.Image source, double strength) {
-    final bw = math.min(140, math.max(24, source.width ~/ 10));
-    final bh = math.max(24, (bw * source.height / source.width).round());
+    final width = source.width;
+    final height = source.height;
+    final src = _rgbaBytes(source);
+    final bw = math.min(140, math.max(24, width ~/ 10));
+    final bh = math.max(24, (bw * height / width).round());
     final rGrid = Float32List(bw * bh);
     final gGrid = Float32List(bw * bh);
     final bGrid = Float32List(bw * bh);
-    final scaleX = source.width / bw;
-    final scaleY = source.height / bh;
+    final scaleX = width / bw;
+    final scaleY = height / bh;
 
     for (var y = 0; y < bh; y++) {
-      final sy = (y * scaleY).floor().clamp(0, source.height - 1);
+      final sy = (y * scaleY).floor().clamp(0, height - 1);
+      final srcRow = sy * (width << 2);
       final row = y * bw;
       for (var x = 0; x < bw; x++) {
-        final sx = (x * scaleX).floor().clamp(0, source.width - 1);
-        final p = source.getPixel(sx, sy);
-        rGrid[row + x] = p.r.toDouble();
-        gGrid[row + x] = p.g.toDouble();
-        bGrid[row + x] = p.b.toDouble();
+        final sx = (x * scaleX).floor().clamp(0, width - 1);
+        final si = srcRow + (sx << 2);
+        rGrid[row + x] = src[si].toDouble();
+        gGrid[row + x] = src[si + 1].toDouble();
+        bGrid[row + x] = src[si + 2].toDouble();
       }
     }
 
@@ -191,9 +314,10 @@ class ImageProcessor {
             sB += bGrid[row + k];
             count++;
           }
-          tR[row + x] = sR / count;
-          tG[row + x] = sG / count;
-          tB[row + x] = sB / count;
+          final invCount = 1.0 / count;
+          tR[row + x] = sR * invCount;
+          tG[row + x] = sG * invCount;
+          tB[row + x] = sB * invCount;
         }
       }
       for (var y = 0; y < bh; y++) {
@@ -212,87 +336,129 @@ class ImageProcessor {
             count++;
           }
           final idx = y * bw + x;
-          rGrid[idx] = sR / count;
-          gGrid[idx] = sG / count;
-          bGrid[idx] = sB / count;
+          final invCount = 1.0 / count;
+          rGrid[idx] = sR * invCount;
+          gGrid[idx] = sG * invCount;
+          bGrid[idx] = sB * invCount;
         }
       }
     }
 
-    final width = source.width;
-    final height = source.height;
     final mix = strength.clamp(0.0, 0.30);
-    final out = source.clone();
+    final invMix = 1.0 - mix;
+    final xMap = Int32List(width);
+    final xMap1 = Int32List(width);
+    final txMap = Float32List(width);
+    final xScale = (bw - 1) / math.max(1, width);
+    for (var x = 0; x < width; x++) {
+      final fx = (x * xScale).clamp(0.0, (bw - 1).toDouble());
+      final x0 = fx.floor();
+      xMap[x] = x0;
+      xMap1[x] = x0 + 1 < bw ? x0 + 1 : bw - 1;
+      txMap[x] = fx - x0;
+    }
+
+    final yScale = (bh - 1) / math.max(1, height);
+    const inv255 = 1.0 / 255.0;
 
     for (var y = 0; y < height; y++) {
-      final fy = (y / height * (bh - 1)).clamp(0.0, (bh - 1).toDouble());
+      final fy = (y * yScale).clamp(0.0, (bh - 1).toDouble());
       final y0 = fy.floor();
-      final y1 = math.min(y0 + 1, bh - 1);
+      final y1 = y0 + 1 < bh ? y0 + 1 : bh - 1;
       final ty = fy - y0;
-      for (var x = 0; x < width; x++) {
-        final fx = (x / width * (bw - 1)).clamp(0.0, (bw - 1).toDouble());
-        final x0 = fx.floor();
-        final x1 = math.min(x0 + 1, bw - 1);
-        final tx = fx - x0;
+      final invTy = 1.0 - ty;
+      final row0 = y0 * bw;
+      final row1 = y1 * bw;
+      var i = y * (width << 2);
 
-        final i00 = y0 * bw + x0;
-        final i10 = y0 * bw + x1;
-        final i01 = y1 * bw + x0;
-        final i11 = y1 * bw + x1;
+      for (var x = 0; x < width; x++, i += 4) {
+        final x0 = xMap[x];
+        final x1 = xMap1[x];
+        final tx = txMap[x];
+        final i00 = row0 + x0;
+        final i10 = row0 + x1;
+        final i01 = row1 + x0;
+        final i11 = row1 + x1;
 
-        final blurR = (rGrid[i00] + (rGrid[i10] - rGrid[i00]) * tx) * (1 - ty) +
-            (rGrid[i01] + (rGrid[i11] - rGrid[i01]) * tx) * ty;
-        final blurG = (gGrid[i00] + (gGrid[i10] - gGrid[i00]) * tx) * (1 - ty) +
-            (gGrid[i01] + (gGrid[i11] - gGrid[i01]) * tx) * ty;
-        final blurB = (bGrid[i00] + (bGrid[i10] - bGrid[i00]) * tx) * (1 - ty) +
-            (bGrid[i01] + (bGrid[i11] - bGrid[i01]) * tx) * ty;
+        final blurR =
+            (rGrid[i00] + (rGrid[i10] - rGrid[i00]) * tx) * invTy +
+                (rGrid[i01] + (rGrid[i11] - rGrid[i01]) * tx) * ty;
+        final blurG =
+            (gGrid[i00] + (gGrid[i10] - gGrid[i00]) * tx) * invTy +
+                (gGrid[i01] + (gGrid[i11] - gGrid[i01]) * tx) * ty;
+        final blurB =
+            (bGrid[i00] + (bGrid[i10] - bGrid[i00]) * tx) * invTy +
+                (bGrid[i01] + (bGrid[i11] - bGrid[i01]) * tx) * ty;
 
-        final p = source.getPixel(x, y);
-        // Subtle Screen-weighted Orton glow blends highlights & sharp lines organically
+        final pR = src[i];
+        final pG = src[i + 1];
+        final pB = src[i + 2];
+
         final screenR =
-            (1.0 - (1.0 - p.r / 255.0) * (1.0 - blurR / 255.0)) * 255.0;
+            (1.0 - (1.0 - pR * inv255) * (1.0 - blurR * inv255)) * 255.0;
         final screenG =
-            (1.0 - (1.0 - p.g / 255.0) * (1.0 - blurG / 255.0)) * 255.0;
+            (1.0 - (1.0 - pG * inv255) * (1.0 - blurG * inv255)) * 255.0;
         final screenB =
-            (1.0 - (1.0 - p.b / 255.0) * (1.0 - blurB / 255.0)) * 255.0;
+            (1.0 - (1.0 - pB * inv255) * (1.0 - blurB * inv255)) * 255.0;
 
-        final nr = p.r * (1.0 - mix) + (screenR * 0.65 + blurR * 0.35) * mix;
-        final ng = p.g * (1.0 - mix) + (screenG * 0.65 + blurG * 0.35) * mix;
-        final nb = p.b * (1.0 - mix) + (screenB * 0.65 + blurB * 0.35) * mix;
-
-        out.getPixel(x, y)
-          ..r = nr.clamp(0.0, 255.0).round()
-          ..g = ng.clamp(0.0, 255.0).round()
-          ..b = nb.clamp(0.0, 255.0).round();
+        src[i] = _clampByte(
+          (pR * invMix + (screenR * 0.65 + blurR * 0.35) * mix + 0.5).toInt(),
+        );
+        src[i + 1] = _clampByte(
+          (pG * invMix + (screenG * 0.65 + blurG * 0.35) * mix + 0.5).toInt(),
+        );
+        src[i + 2] = _clampByte(
+          (pB * invMix + (screenB * 0.65 + blurB * 0.35) * mix + 0.5).toInt(),
+        );
       }
     }
-    return out;
+    return source;
   }
 
   /// Adds crisp optical micro-contrast / clarity (+10% local edge definition)
   /// characteristic of all-glass Nikkor AI-S lenses.
   static img.Image _applyMicroClarity(img.Image source, double clarity) {
     final amount = (clarity * 1.45).clamp(0.0, 0.45);
+    const inv6 = 1.0 / 6.0;
     final width = source.width;
     final height = source.height;
+    final src = _rgbaBytes(source);
     final out = source.clone();
+    final dst = _rgbaBytes(out);
+    final rowStride = width << 2;
 
     for (var y = 1; y < height - 1; y++) {
+      final row = y * rowStride;
+      final rowUp = row - rowStride;
+      final rowDn = row + rowStride;
       for (var x = 1; x < width - 1; x++) {
-        final c = source.getPixel(x, y);
-        final l = source.getPixel(x - 1, y);
-        final r = source.getPixel(x + 1, y);
-        final t = source.getPixel(x, y - 1);
-        final b = source.getPixel(x, y + 1);
+        final i = row + (x << 2);
+        final iL = i - 4;
+        final iR = i + 4;
+        final iT = rowUp + (x << 2);
+        final iB = rowDn + (x << 2);
 
-        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
-        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
-        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+        final cR = src[i];
+        final cG = src[i + 1];
+        final cB = src[i + 2];
 
-        out.getPixel(x, y)
-          ..r = (c.r + (c.r - avgR) * amount).clamp(0.0, 255.0).round()
-          ..g = (c.g + (c.g - avgG) * amount).clamp(0.0, 255.0).round()
-          ..b = (c.b + (c.b - avgB) * amount).clamp(0.0, 255.0).round();
+        final avgR = ((cR << 1) + src[iL] + src[iR] + src[iT] + src[iB]) * inv6;
+        final avgG = ((cG << 1) +
+                src[iL + 1] +
+                src[iR + 1] +
+                src[iT + 1] +
+                src[iB + 1]) *
+            inv6;
+        final avgB = ((cB << 1) +
+                src[iL + 2] +
+                src[iR + 2] +
+                src[iT + 2] +
+                src[iB + 2]) *
+            inv6;
+
+        dst[i] = _clampByte((cR + (cR - avgR) * amount + 0.5).toInt());
+        dst[i + 1] = _clampByte((cG + (cG - avgG) * amount + 0.5).toInt());
+        dst[i + 2] = _clampByte((cB + (cB - avgB) * amount + 0.5).toInt());
       }
     }
     return out;
@@ -305,75 +471,104 @@ class ImageProcessor {
   static img.Image _applyHolgaSweetSpotOptics(img.Image source) {
     final width = source.width;
     final height = source.height;
+    final maxX = width - 1;
+    final maxY = height - 1;
     final invHalfW = 2.0 / math.max(1, width);
     final invHalfH = 2.0 / math.max(1, height);
     final maxRadialStep = math.max(3.0, math.min(width, height) * 0.0085);
+    const inv6 = 1.0 / 6.0;
+    final src = _rgbaBytes(source);
     final out = source.clone();
+    final dst = _rgbaBytes(out);
+    final rowStride = width << 2;
 
     for (var y = 1; y < height - 1; y++) {
       final dy = y * invHalfH - 1.0;
       final dy2 = dy * dy;
+      final row = y * rowStride;
+      final rowUp = row - rowStride;
+      final rowDn = row + rowStride;
+
       for (var x = 1; x < width - 1; x++) {
         final dx = x * invHalfW - 1.0;
         final distSq = dx * dx + dy2;
+        final i = row + (x << 2);
+        final iL = i - 4;
+        final iR = i + 4;
+        final iT = rowUp + (x << 2);
+        final iB = rowDn + (x << 2);
 
-        final c = source.getPixel(x, y);
-        final l = source.getPixel(x - 1, y);
-        final r = source.getPixel(x + 1, y);
-        final t = source.getPixel(x, y - 1);
-        final b = source.getPixel(x, y + 1);
+        final cR = src[i];
+        final cG = src[i + 1];
+        final cB = src[i + 2];
 
-        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
-        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
-        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+        final avgR = ((cR << 1) + src[iL] + src[iR] + src[iT] + src[iB]) * inv6;
+        final avgG = ((cG << 1) +
+                src[iL + 1] +
+                src[iR + 1] +
+                src[iT + 1] +
+                src[iB + 1]) *
+            inv6;
+        final avgB = ((cB << 1) +
+                src[iL + 2] +
+                src[iR + 2] +
+                src[iT + 2] +
+                src[iB + 2]) *
+            inv6;
 
         if (distSq < 0.16) {
-          // Small 30% center sweet spot: mild +4% local clarity
-          final centerW = 1.0 - (distSq / 0.16);
+          final centerW = 1.0 - (distSq * 6.25);
           final sharp = 0.09 * centerW;
-          out.getPixel(x, y)
-            ..r = (c.r + (c.r - avgR) * sharp).clamp(0.0, 255.0).round()
-            ..g = (c.g + (c.g - avgG) * sharp).clamp(0.0, 255.0).round()
-            ..b = (c.b + (c.b - avgB) * sharp).clamp(0.0, 255.0).round();
+          dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
+          dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
+          dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());
         } else {
-          // Progressive dreamy radial/zoom blur + gentle tangential swirl outside sweet spot
           final edgeW = ((distSq - 0.16) / 1.84).clamp(0.0, 1.0);
           final invLen = 1.0 / math.sqrt(distSq);
           final nx = dx * invLen;
           final ny = dy * invLen;
           final step = maxRadialStep * edgeW;
-          // Radial zoom vector + subtle tangential swirl component
           final rx1 = (nx - ny * 0.18) * step;
           final ry1 = (ny + nx * 0.18) * step;
           final rx2 = (nx + ny * 0.18) * step * 1.65;
           final ry2 = (ny - nx * 0.18) * step * 1.65;
 
-          final p1 = source.getPixel(
-            (x - rx1).round().clamp(0, width - 1),
-            (y - ry1).round().clamp(0, height - 1),
-          );
-          final p2 = source.getPixel(
-            (x + rx1).round().clamp(0, width - 1),
-            (y + ry1).round().clamp(0, height - 1),
-          );
-          final p3 = source.getPixel(
-            (x - rx2).round().clamp(0, width - 1),
-            (y - ry2).round().clamp(0, height - 1),
-          );
-          final p4 = source.getPixel(
-            (x + rx2).round().clamp(0, width - 1),
-            (y + ry2).round().clamp(0, height - 1),
-          );
+          final p1x = (x - rx1).round().clamp(0, maxX);
+          final p1y = (y - ry1).round().clamp(0, maxY);
+          final p2x = (x + rx1).round().clamp(0, maxX);
+          final p2y = (y + ry1).round().clamp(0, maxY);
+          final p3x = (x - rx2).round().clamp(0, maxX);
+          final p3y = (y - ry2).round().clamp(0, maxY);
+          final p4x = (x + rx2).round().clamp(0, maxX);
+          final p4y = (y + ry2).round().clamp(0, maxY);
 
-          final blurR = (c.r + avgR + p1.r + p2.r + p3.r + p4.r) / 6.0;
-          final blurG = (c.g + avgG + p1.g + p2.g + p3.g + p4.g) / 6.0;
-          final blurB = (c.b + avgB + p1.b + p2.b + p3.b + p4.b) / 6.0;
+          final i1 = p1y * rowStride + (p1x << 2);
+          final i2 = p2y * rowStride + (p2x << 2);
+          final i3 = p3y * rowStride + (p3x << 2);
+          final i4 = p4y * rowStride + (p4x << 2);
+
+          final blurR =
+              (cR + avgR + src[i1] + src[i2] + src[i3] + src[i4]) * inv6;
+          final blurG = (cG +
+                  avgG +
+                  src[i1 + 1] +
+                  src[i2 + 1] +
+                  src[i3 + 1] +
+                  src[i4 + 1]) *
+              inv6;
+          final blurB = (cB +
+                  avgB +
+                  src[i1 + 2] +
+                  src[i2 + 2] +
+                  src[i3 + 2] +
+                  src[i4 + 2]) *
+              inv6;
 
           final mix = (0.78 * edgeW).clamp(0.0, 0.82);
-          out.getPixel(x, y)
-            ..r = (c.r * (1.0 - mix) + blurR * mix).clamp(0.0, 255.0).round()
-            ..g = (c.g * (1.0 - mix) + blurG * mix).clamp(0.0, 255.0).round()
-            ..b = (c.b * (1.0 - mix) + blurB * mix).clamp(0.0, 255.0).round();
+          final invMix = 1.0 - mix;
+          dst[i] = _clampByte((cR * invMix + blurR * mix + 0.5).toInt());
+          dst[i + 1] = _clampByte((cG * invMix + blurG * mix + 0.5).toInt());
+          dst[i + 2] = _clampByte((cB * invMix + blurB * mix + 0.5).toInt());
         }
       }
     }
@@ -390,65 +585,88 @@ class ImageProcessor {
   ) {
     final width = source.width;
     final height = source.height;
+    final maxX = width - 1;
+    final maxY = height - 1;
     final invHalfW = 2.0 / math.max(1, width);
     final invHalfH = 2.0 / math.max(1, height);
     final baseSoft = (softness * 0.62).clamp(0.18, 0.42);
+    final invBaseSoft = 1.0 - baseSoft;
     final maxRadialStep = math.max(2.0, math.min(width, height) * 0.0055);
+    const inv6 = 1.0 / 6.0;
+    const inv3 = 1.0 / 3.0;
+    final src = _rgbaBytes(source);
     final out = source.clone();
+    final dst = _rgbaBytes(out);
+    final rowStride = width << 2;
 
     for (var y = 1; y < height - 1; y++) {
       final dy = y * invHalfH - 1.0;
       final dy2 = dy * dy;
+      final row = y * rowStride;
+      final rowUp = row - rowStride;
+      final rowDn = row + rowStride;
+
       for (var x = 1; x < width - 1; x++) {
         final dx = x * invHalfW - 1.0;
         final distSq = dx * dx + dy2;
+        final i = row + (x << 2);
+        final iL = i - 4;
+        final iR = i + 4;
+        final iT = rowUp + (x << 2);
+        final iB = rowDn + (x << 2);
 
-        final c = source.getPixel(x, y);
-        final l = source.getPixel(x - 1, y);
-        final r = source.getPixel(x + 1, y);
-        final t = source.getPixel(x, y - 1);
-        final b = source.getPixel(x, y + 1);
+        final cR = src[i];
+        final cG = src[i + 1];
+        final cB = src[i + 2];
 
-        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
-        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
-        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+        final avgR = ((cR << 1) + src[iL] + src[iR] + src[iT] + src[iB]) * inv6;
+        final avgG = ((cG << 1) +
+                src[iL + 1] +
+                src[iR + 1] +
+                src[iT + 1] +
+                src[iB + 1]) *
+            inv6;
+        final avgB = ((cB << 1) +
+                src[iL + 2] +
+                src[iR + 2] +
+                src[iT + 2] +
+                src[iB + 2]) *
+            inv6;
 
-        // Global plastic lens softness (-20% to -25%)
-        var nr = c.r * (1.0 - baseSoft) + avgR * baseSoft;
-        var ng = c.g * (1.0 - baseSoft) + avgG * baseSoft;
-        var nb = c.b * (1.0 - baseSoft) + avgB * baseSoft;
+        var nr = cR * invBaseSoft + avgR * baseSoft;
+        var ng = cG * invBaseSoft + avgG * baseSoft;
+        var nb = cB * invBaseSoft + avgB * baseSoft;
 
-        // Outermost 30% field-curvature radial smear (r > 0.70 -> distSq > 0.49)
         if (distSq > 0.48) {
-          final edgeW = ((distSq - 0.48) / 1.52).clamp(0.0, 1.0) * smearStrength;
+          final edgeW =
+              ((distSq - 0.48) / 1.52).clamp(0.0, 1.0) * smearStrength;
           final invLen = 1.0 / math.sqrt(distSq);
           final step = maxRadialStep * edgeW;
           final rx = dx * invLen * step;
           final ry = dy * invLen * step;
 
-          final pIn = source.getPixel(
-            (x - rx).round().clamp(0, width - 1),
-            (y - ry).round().clamp(0, height - 1),
-          );
-          final pOut = source.getPixel(
-            (x + rx).round().clamp(0, width - 1),
-            (y + ry).round().clamp(0, height - 1),
-          );
+          final ix1 = (x - rx).round().clamp(0, maxX);
+          final iy1 = (y - ry).round().clamp(0, maxY);
+          final ix2 = (x + rx).round().clamp(0, maxX);
+          final iy2 = (y + ry).round().clamp(0, maxY);
 
-          final smearR = (nr + pIn.r + pOut.r) / 3.0;
-          final smearG = (ng + pIn.g + pOut.g) / 3.0;
-          final smearB = (nb + pIn.b + pOut.b) / 3.0;
+          final iIn = iy1 * rowStride + (ix1 << 2);
+          final iOut = iy2 * rowStride + (ix2 << 2);
+
+          final smearR = (nr + src[iIn] + src[iOut]) * inv3;
+          final smearG = (ng + src[iIn + 1] + src[iOut + 1]) * inv3;
+          final smearB = (nb + src[iIn + 2] + src[iOut + 2]) * inv3;
 
           final mix = (0.58 * edgeW).clamp(0.0, 0.65);
-          nr = nr * (1.0 - mix) + smearR * mix;
-          ng = ng * (1.0 - mix) + smearG * mix;
-          nb = nb * (1.0 - mix) + smearB * mix;
+          final invMix = 1.0 - mix;
+          nr = nr * invMix + smearR * mix;
+          ng = ng * invMix + smearG * mix;
+          nb = nb * invMix + smearB * mix;
         }
 
-        out.getPixel(x, y)
-          ..r = nr.clamp(0.0, 255.0).round()
-          ..g = ng.clamp(0.0, 255.0).round()
-          ..b = nb.clamp(0.0, 255.0).round();
+        dst[i] = _clampByte((nr + 0.5).toInt());
+        dst[i + 1] = _clampByte((ng + 0.5).toInt());
+        dst[i + 2] = _clampByte((nb + 0.5).toInt());
       }
     }
     return out;
@@ -460,73 +678,96 @@ class ImageProcessor {
   static img.Image _applyMjuSmearyOptics(img.Image source, double strength) {
     final width = source.width;
     final height = source.height;
+    final maxX = width - 1;
+    final maxY = height - 1;
     final invHalfW = 2.0 / math.max(1, width);
     final invHalfH = 2.0 / math.max(1, height);
     final maxRadialStep = math.max(1.5, math.min(width, height) * 0.0045);
+    const inv6 = 1.0 / 6.0;
+    final src = _rgbaBytes(source);
     final out = source.clone();
+    final dst = _rgbaBytes(out);
+    final rowStride = width << 2;
 
     final outerStartSq = strength >= 0.95 ? 0.54 : 0.64;
-    final outerSpanSq = 2.0 - outerStartSq;
+    final invOuterSpanSq = 1.0 / (2.0 - outerStartSq);
 
     for (var y = 1; y < height - 1; y++) {
       final dy = y * invHalfH - 1.0;
       final dy2 = dy * dy;
+      final row = y * rowStride;
+      final rowUp = row - rowStride;
+      final rowDn = row + rowStride;
+
       for (var x = 1; x < width - 1; x++) {
         final dx = x * invHalfW - 1.0;
         final distSq = dx * dx + dy2;
 
-        final c = source.getPixel(x, y);
-        final l = source.getPixel(x - 1, y);
-        final r = source.getPixel(x + 1, y);
-        final t = source.getPixel(x, y - 1);
-        final b = source.getPixel(x, y + 1);
+        if (distSq >= 0.42 && distSq <= outerStartSq) continue;
 
-        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
-        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
-        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+        final i = row + (x << 2);
+        final iL = i - 4;
+        final iR = i + 4;
+        final iT = rowUp + (x << 2);
+        final iB = rowDn + (x << 2);
+
+        final cR = src[i];
+        final cG = src[i + 1];
+        final cB = src[i + 2];
+
+        final avgR = ((cR << 1) + src[iL] + src[iR] + src[iT] + src[iB]) * inv6;
+        final avgG = ((cG << 1) +
+                src[iL + 1] +
+                src[iR + 1] +
+                src[iT + 1] +
+                src[iB + 1]) *
+            inv6;
+        final avgB = ((cB << 1) +
+                src[iL + 2] +
+                src[iR + 2] +
+                src[iT + 2] +
+                src[iB + 2]) *
+            inv6;
 
         if (distSq < 0.42) {
-          // Crisp +10%–12% center sharpness
           final centerW = 1.0 - (distSq / 0.42);
           final sharp = 0.22 * centerW;
-          out.getPixel(x, y)
-            ..r = (c.r + (c.r - avgR) * sharp).clamp(0.0, 255.0).round()
-            ..g = (c.g + (c.g - avgG) * sharp).clamp(0.0, 255.0).round()
-            ..b = (c.b + (c.b - avgB) * sharp).clamp(0.0, 255.0).round();
-        } else if (distSq > outerStartSq) {
-          // Outermost 20%–25% corners: radial smear blur + local contrast drop
+          dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
+          dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
+          dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());
+        } else {
           final cornerW =
-              ((distSq - outerStartSq) / outerSpanSq).clamp(0.0, 1.0) * strength;
+              ((distSq - outerStartSq) * invOuterSpanSq).clamp(0.0, 1.0) *
+                  strength;
           final invLen = 1.0 / math.sqrt(distSq);
           final step = maxRadialStep * cornerW;
           final rx = dx * invLen * step;
           final ry = dy * invLen * step;
 
-          final pIn = source.getPixel(
-            (x - rx).round().clamp(0, width - 1),
-            (y - ry).round().clamp(0, height - 1),
-          );
-          final pOut = source.getPixel(
-            (x + rx).round().clamp(0, width - 1),
-            (y + ry).round().clamp(0, height - 1),
-          );
+          final ix1 = (x - rx).round().clamp(0, maxX);
+          final iy1 = (y - ry).round().clamp(0, maxY);
+          final ix2 = (x + rx).round().clamp(0, maxX);
+          final iy2 = (y + ry).round().clamp(0, maxY);
 
-          final smearR = (c.r + pIn.r + pOut.r + avgR) * 0.25;
-          final smearG = (c.g + pIn.g + pOut.g + avgG) * 0.25;
-          final smearB = (c.b + pIn.b + pOut.b + avgB) * 0.25;
+          final iIn = iy1 * rowStride + (ix1 << 2);
+          final iOut = iy2 * rowStride + (ix2 << 2);
+
+          final smearR = (cR + src[iIn] + src[iOut] + avgR) * 0.25;
+          final smearG = (cG + src[iIn + 1] + src[iOut + 1] + avgG) * 0.25;
+          final smearB = (cB + src[iIn + 2] + src[iOut + 2] + avgB) * 0.25;
 
           final mix = (0.48 * cornerW).clamp(0.0, 0.55);
           final invMix = 1.0 - mix;
-          // Mild local contrast compression in outer corners
-          final nr = c.r * invMix + smearR * mix;
-          final ng = c.g * invMix + smearG * mix;
-          final nb = c.b * invMix + smearB * mix;
+          final nr = cR * invMix + smearR * mix;
+          final ng = cG * invMix + smearG * mix;
+          final nb = cB * invMix + smearB * mix;
           final contrastDrop = 1.0 - 0.12 * cornerW;
 
-          out.getPixel(x, y)
-            ..r = (128.0 + (nr - 128.0) * contrastDrop).clamp(0.0, 255.0).round()
-            ..g = (128.0 + (ng - 128.0) * contrastDrop).clamp(0.0, 255.0).round()
-            ..b = (128.0 + (nb - 128.0) * contrastDrop).clamp(0.0, 255.0).round();
+          dst[i] = _clampByte((128.0 + (nr - 128.0) * contrastDrop + 0.5).toInt());
+          dst[i + 1] =
+              _clampByte((128.0 + (ng - 128.0) * contrastDrop + 0.5).toInt());
+          dst[i + 2] =
+              _clampByte((128.0 + (nb - 128.0) * contrastDrop + 0.5).toInt());
         }
       }
     }
@@ -540,42 +781,61 @@ class ImageProcessor {
     final height = source.height;
     final invHalfW = 2.0 / math.max(1, width);
     final invHalfH = 2.0 / math.max(1, height);
+    const inv6 = 1.0 / 6.0;
+    final src = _rgbaBytes(source);
     final out = source.clone();
+    final dst = _rgbaBytes(out);
+    final rowStride = width << 2;
 
     for (var y = 1; y < height - 1; y++) {
       final dy = y * invHalfH - 1.0;
       final dy2 = dy * dy;
+      final row = y * rowStride;
+      final rowUp = row - rowStride;
+      final rowDn = row + rowStride;
+
       for (var x = 1; x < width - 1; x++) {
         final dx = x * invHalfW - 1.0;
         final distSq = dx * dx + dy2;
+        if (distSq >= 0.45 && distSq <= 0.55) continue;
 
-        final c = source.getPixel(x, y);
-        final l = source.getPixel(x - 1, y);
-        final r = source.getPixel(x + 1, y);
-        final t = source.getPixel(x, y - 1);
-        final b = source.getPixel(x, y + 1);
+        final i = row + (x << 2);
+        final iL = i - 4;
+        final iR = i + 4;
+        final iT = rowUp + (x << 2);
+        final iB = rowDn + (x << 2);
 
-        final avgR = (c.r * 2 + l.r + r.r + t.r + b.r) / 6.0;
-        final avgG = (c.g * 2 + l.g + r.g + t.g + b.g) / 6.0;
-        final avgB = (c.b * 2 + l.b + r.b + t.b + b.b) / 6.0;
+        final cR = src[i];
+        final cG = src[i + 1];
+        final cB = src[i + 2];
+
+        final avgR = ((cR << 1) + src[iL] + src[iR] + src[iT] + src[iB]) * inv6;
+        final avgG = ((cG << 1) +
+                src[iL + 1] +
+                src[iR + 1] +
+                src[iT + 1] +
+                src[iB + 1]) *
+            inv6;
+        final avgB = ((cB << 1) +
+                src[iL + 2] +
+                src[iR + 2] +
+                src[iT + 2] +
+                src[iB + 2]) *
+            inv6;
 
         if (distSq < 0.45) {
-          // Center zone: crisp +8% micro-sharpness
           final centerW = 1.0 - (distSq / 0.45);
           final sharp = 0.14 * centerW;
-          out.getPixel(x, y)
-            ..r = (c.r + (c.r - avgR) * sharp).clamp(0.0, 255.0).round()
-            ..g = (c.g + (c.g - avgG) * sharp).clamp(0.0, 255.0).round()
-            ..b = (c.b + (c.b - avgB) * sharp).clamp(0.0, 255.0).round();
-        } else if (distSq > 0.55) {
-          // Outer corners: subtle -10% radial corner softness
+          dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
+          dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
+          dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());
+        } else {
           final cornerW = ((distSq - 0.55) / 1.45).clamp(0.0, 1.0);
           final soft = 0.32 * cornerW;
           final invSoft = 1.0 - soft;
-          out.getPixel(x, y)
-            ..r = (c.r * invSoft + avgR * soft).round()
-            ..g = (c.g * invSoft + avgG * soft).round()
-            ..b = (c.b * invSoft + avgB * soft).round();
+          dst[i] = (cR * invSoft + avgR * soft + 0.5).toInt();
+          dst[i + 1] = (cG * invSoft + avgG * soft + 0.5).toInt();
+          dst[i + 2] = (cB * invSoft + avgB * soft + 0.5).toInt();
         }
       }
     }
@@ -652,6 +912,74 @@ class ImageProcessor {
     return lut;
   }
 
+  /// Precomputes a compact 17x17x17 3D Color Grading LUT (~59 KB, L1-cache friendly)
+  /// fusing Stage 3: Color Matrix -> Selective HSL/Vibrance -> Film Tone Curve ->
+  /// Shadow/Highlight Split Toning, eliminating per-pixel HSL conversions.
+  static Float32List _buildColorGradingCube(FilterConfig filter) {
+    const n = _lutSize;
+    const step = 255.0 / (n - 1);
+    final cube = Float32List(n * n * n * 3);
+
+    final m = filter.colorMatrix;
+    final lut = buildToneLut(filter);
+    final hsl = filter.selectiveHsl;
+    final hasSelectiveHsl = hsl != null && !hsl.isIdentity;
+
+    final sTint = filter.shadowTintValue;
+    final sR = ((sTint >> 16) & 0xFF).toDouble();
+    final sG = ((sTint >> 8) & 0xFF).toDouble();
+    final sB = (sTint & 0xFF).toDouble();
+
+    final hTint = filter.highlightTintValue;
+    final hR = ((hTint >> 16) & 0xFF).toDouble();
+    final hG = ((hTint >> 8) & 0xFF).toDouble();
+    final hB = (hTint & 0xFF).toDouble();
+    final hStrength = filter.highlightTintStrength;
+
+    var offset = 0;
+    for (var ir = 0; ir < n; ir++) {
+      final r = ir * step;
+      for (var ig = 0; ig < n; ig++) {
+        final g = ig * step;
+        for (var ib = 0; ib < n; ib++) {
+          final b = ib * step;
+
+          var nr = m[0] * r + m[1] * g + m[2] * b + m[4];
+          var ng = m[5] * r + m[6] * g + m[7] * b + m[9];
+          var nb = m[10] * r + m[11] * g + m[12] * b + m[14];
+
+          if (hasSelectiveHsl) {
+            final adjusted = applySelectiveHsl(nr, ng, nb, hsl);
+            nr = adjusted.$1;
+            ng = adjusted.$2;
+            nb = adjusted.$3;
+          }
+
+          nr = lut[nr.clamp(0.0, 255.0).round()];
+          ng = lut[ng.clamp(0.0, 255.0).round()];
+          nb = lut[nb.clamp(0.0, 255.0).round()];
+
+          final lum = (0.299 * nr + 0.587 * ng + 0.114 * nb) / 255.0;
+          final shadowWeight = (1.0 - lum) * (1.0 - lum) * 0.36;
+          final highlightWeight = lum * lum * hStrength;
+
+          nr = nr * (1.0 - shadowWeight) + sR * shadowWeight;
+          ng = ng * (1.0 - shadowWeight) + sG * shadowWeight;
+          nb = nb * (1.0 - shadowWeight) + sB * shadowWeight;
+
+          nr = nr * (1.0 - highlightWeight) + hR * highlightWeight;
+          ng = ng * (1.0 - highlightWeight) + hG * highlightWeight;
+          nb = nb * (1.0 - highlightWeight) + hB * highlightWeight;
+
+          cube[offset++] = nr;
+          cube[offset++] = ng;
+          cube[offset++] = nb;
+        }
+      }
+    }
+    return cube;
+  }
+
   /// Applies smooth per-hue selective HSL & subtle vibrance adjustments.
   static (double, double, double) applySelectiveHsl(
     double r255,
@@ -710,7 +1038,10 @@ class ImageProcessor {
         s *= 1.0 - (1.0 - hsl.orangeSaturationScale) * orangeW;
       }
       if (hsl.orangeLuminanceBoost != 0) {
-        l += hsl.orangeLuminanceBoost * orangeW * (1.0 - l * 0.55) * (0.4 + 0.6 * s);
+        l += hsl.orangeLuminanceBoost *
+            orangeW *
+            (1.0 - l * 0.55) *
+            (0.4 + 0.6 * s);
       }
     }
     if (blueW > 0) {
@@ -783,20 +1114,27 @@ class ImageProcessor {
     img.Image source,
     FilterConfig filter,
   ) {
-    final bw = math.min(180, math.max(24, source.width ~/ 10));
-    final bh = math.max(24, (bw * source.height / source.width).round());
+    final width = source.width;
+    final height = source.height;
+    final src = _rgbaBytes(source);
+    final bw = math.min(180, math.max(24, width ~/ 10));
+    final bh = math.max(24, (bw * height / width).round());
     final grid = Float32List(bw * bh);
 
-    final scaleX = source.width / bw;
-    final scaleY = source.height / bh;
+    final scaleX = width / bw;
+    final scaleY = height / bh;
+    const inv255 = 1.0 / 255.0;
 
     for (var y = 0; y < bh; y++) {
-      final sy = (y * scaleY).floor().clamp(0, source.height - 1);
+      final sy = (y * scaleY).floor().clamp(0, height - 1);
+      final srcRow = sy * (width << 2);
       final rowOffset = y * bw;
       for (var x = 0; x < bw; x++) {
-        final sx = (x * scaleX).floor().clamp(0, source.width - 1);
-        final p = source.getPixel(sx, sy);
-        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) / 255.0;
+        final sx = (x * scaleX).floor().clamp(0, width - 1);
+        final si = srcRow + (sx << 2);
+        final lum =
+            (0.299 * src[si] + 0.587 * src[si + 1] + 0.114 * src[si + 2]) *
+                inv255;
         if (lum > 0.74) {
           final excess = ((lum - 0.74) / 0.26).clamp(0.0, 1.0);
           grid[rowOffset + x] = excess * excess;
@@ -850,22 +1188,30 @@ class ImageProcessor {
 
   static void _applyAnalogFilmPass({
     required img.Image target,
-    required img.Image? opticalSource,
+    required Uint8List? opticalBytes,
     required _BloomField? bloom,
     required FilterConfig filter,
     required DateTime capturedAt,
   }) {
-    final m = filter.colorMatrix;
-    final lut = buildToneLut(filter);
-    final hsl = filter.selectiveHsl;
-    final hasSelectiveHsl = hsl != null && !hsl.isIdentity;
+    final cube = _buildColorGradingCube(filter);
+    const lutMax = _lutSize - 1;
+    const lutScale = lutMax / 255.0;
+    const strideR = _lutSize * _lutSize * 3;
+    const strideG = _lutSize * 3;
+    const inv255 = 1.0 / 255.0;
 
+    final data = _rgbaBytes(target);
     final width = target.width;
     final height = target.height;
+    final maxX = width - 1;
+    final maxY = height - 1;
+    final rowStride = width << 2;
     final halfW = width * 0.5;
     final halfH = height * 0.5;
-    final invHalfW = 2.0 / math.max(1, width);
-    final invHalfH = 2.0 / math.max(1, height);
+    final invW = 1.0 / math.max(1, width);
+    final invH = 1.0 / math.max(1, height);
+    final invHalfW = 2.0 * invW;
+    final invHalfH = 2.0 * invH;
 
     final vignetteStrength = filter.vignetteIntensity;
     final grainBase = filter.grainIntensity * 30.0;
@@ -873,95 +1219,161 @@ class ImageProcessor {
     final caStrength = filter.chromaticAberration;
     final caMaxShift = caStrength * math.max(1.5, width * 0.0022);
     final barrelK = filter.barrelDistortion;
+    final hasBarrel = barrelK > 0.0005;
+    final hasCa = caStrength > 0.04;
+    final hasGreenCa = caStrength > 0.70;
     final barrelZoom = barrelK > 0 ? 1.0 / (1.0 + barrelK * 0.6) : 1.0;
+
+    final hasHalation = bloom != null && filter.halationStrength > 0.04;
+    final hasSicFlare = bloom != null && filter.sicFlareStrength > 0.04;
+    final hasDirectFlash = filter.directFlashStrength > 0.01;
+    final flashStr = filter.directFlashStrength;
+    final isOverpoweredFlash = flashStr > 0.85;
+    final isDisposableMudFlash = filter.shadowLift >= 0.07;
+    final hasVignette = vignetteStrength > 0.001;
+    final tunnelVignette = filter.tunnelVignette;
+    final isHolga = filter.holgaSweetSpotOptics;
+    final hasLeak = leakStrength > 0.001;
+    final hasPolaroidArtifacts = filter.polaroidChemistryArtifacts;
+    final hasGrain = grainBase > 0.01;
 
     final sTint = filter.shadowTintValue;
     final sR = ((sTint >> 16) & 0xFF).toDouble();
     final sG = ((sTint >> 8) & 0xFF).toDouble();
     final sB = (sTint & 0xFF).toDouble();
 
-    final hTint = filter.highlightTintValue;
-    final hR = ((hTint >> 16) & 0xFF).toDouble();
-    final hG = ((hTint >> 8) & 0xFF).toDouble();
-    final hB = (hTint & 0xFF).toDouble();
-    final hStrength = filter.highlightTintStrength;
-
-    // Subtle per-shot leak offset so Holga gaffer-tape light leaks vary organically across frames
-    final leakPhase = filter.holgaSweetSpotOptics
+    final leakPhase = isHolga
         ? ((capturedAt.millisecondsSinceEpoch % 1000) / 1000.0) * math.pi * 2.0
         : 0.4;
-    final leakShiftX = filter.holgaSweetSpotOptics
-        ? (((capturedAt.second % 7) - 3) * 0.012)
-        : 0.0;
+    final leakShiftX = isHolga ? (((capturedAt.second % 7) - 3) * 0.012) : 0.0;
+    final rxCenter = (0.91 + leakShiftX).clamp(0.84, 0.96);
+    final lxCenter = (0.05 - leakShiftX * 0.6).clamp(0.02, 0.11);
+
+    // Precompute horizontal Gaussian curves for vertical door leaks (avoids exp() per pixel)
+    Float32List? doorRightX;
+    Float32List? doorLeftX;
+    Float32List? doorHotX;
+    if (hasLeak && filter.verticalDoorLightLeak) {
+      doorRightX = Float32List(width);
+      doorLeftX = Float32List(width);
+      doorHotX = Float32List(width);
+      for (var x = 0; x < width; x++) {
+        final nx = x * invW;
+        final dr = nx - rxCenter;
+        final dl = nx - lxCenter;
+        final dh = nx - (rxCenter + 0.015);
+        doorRightX[x] = math.exp(-(dr * dr) / 0.0038) * leakStrength;
+        doorLeftX[x] = math.exp(-(dl * dl) / 0.0022) * leakStrength * 0.72;
+        doorHotX[x] = math.exp(-(dh * dh) / 0.0007) * leakStrength * 0.55;
+      }
+    }
+
+    // Precompute horizontal Polaroid opacifier wave
+    Float32List? polaroidFogX;
+    if (hasPolaroidArtifacts) {
+      polaroidFogX = Float32List(width);
+      for (var x = 0; x < width; x++) {
+        final nx = x * invW;
+        final streakWave = 0.55 + 0.45 * math.sin(nx * math.pi * 5.0 + 0.8);
+        final cornerWeight =
+            0.35 + 0.65 * ((nx - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+        polaroidFogX[x] = streakWave * cornerWeight * 0.36;
+      }
+    }
 
     var seed = 0x5DEECE66D;
 
     for (var y = 0; y < height; y++) {
       final dy = y * invHalfH - 1.0;
       final dy2 = dy * dy;
-      final normY = y / height;
+      final normY = y * invH;
+      final rowOffset = y * rowStride;
+
+      final doorRightY = (hasLeak && filter.verticalDoorLightLeak)
+          ? (0.70 + 0.30 * math.sin(normY * math.pi * 2.2 + leakPhase))
+          : 0.0;
+      final doorLeftY = (hasLeak && filter.verticalDoorLightLeak)
+          ? (0.55 + 0.45 * math.cos(normY * math.pi * 1.6 - leakPhase))
+          : 0.0;
+      final genericLeakY =
+          (hasLeak && !filter.verticalDoorLightLeak && !filter.curvedBarrelLightLeak)
+              ? (0.65 + 0.35 * math.sin(normY * math.pi * 1.4 - 0.4))
+              : 0.0;
+      final oneMinusNormYSq = (1.0 - normY) * (1.0 - normY);
+
+      final rollerTint = hasPolaroidArtifacts
+          ? (() {
+              final b = math.sin(normY * math.pi * 22.0) * 0.5 + 0.5;
+              return (b * b * 6.5) - 2.5;
+            })()
+          : 0.0;
+      final topFadeSq = (hasPolaroidArtifacts && normY < 0.26)
+          ? (() {
+              final tf = (0.26 - normY) / 0.26;
+              return tf * tf;
+            })()
+          : 0.0;
 
       for (var x = 0; x < width; x++) {
         final dx = x * invHalfW - 1.0;
         final distSq = dx * dx + dy2;
+        final idx = rowOffset + (x << 2);
 
-        final pixel = target.getPixel(x, y);
         double r;
         double g;
         double b;
 
         // STAGE 1: Optical Barrel Distortion & Edge Chromatic Aberration
-        if (opticalSource != null) {
+        if (opticalBytes != null) {
           double srcX = x.toDouble();
           double srcY = y.toDouble();
-          if (barrelK > 0.0005) {
+          if (hasBarrel) {
             final factor = (1.0 + barrelK * distSq) * barrelZoom;
             srcX = halfW + (dx * factor) * halfW;
             srcY = halfH + (dy * factor) * halfH;
           }
 
-          final baseX = srcX.round().clamp(0, width - 1);
-          final baseY = srcY.round().clamp(0, height - 1);
-          final centerSample = opticalSource.getPixel(baseX, baseY);
-          r = centerSample.r.toDouble();
-          g = centerSample.g.toDouble();
-          b = centerSample.b.toDouble();
+          final baseX = srcX.round().clamp(0, maxX);
+          final baseY = srcY.round().clamp(0, maxY);
+          final baseIdx = baseY * rowStride + (baseX << 2);
+          r = opticalBytes[baseIdx].toDouble();
+          g = opticalBytes[baseIdx + 1].toDouble();
+          b = opticalBytes[baseIdx + 2].toDouble();
 
-          if (caStrength > 0.04 && distSq > 0.16) {
+          if (hasCa && distSq > 0.16) {
             final edgeFactor = ((distSq - 0.16) / 1.84).clamp(0.0, 1.0);
             final shiftX = dx * caMaxShift * edgeFactor;
             final shiftY = dy * caMaxShift * edgeFactor;
 
-            final rx = (srcX + shiftX).round().clamp(0, width - 1);
-            final ry = (srcY + shiftY).round().clamp(0, height - 1);
-            final bx = (srcX - shiftX).round().clamp(0, width - 1);
-            final by = (srcY - shiftY).round().clamp(0, height - 1);
+            final rx = (srcX + shiftX).round().clamp(0, maxX);
+            final ry = (srcY + shiftY).round().clamp(0, maxY);
+            final bx = (srcX - shiftX).round().clamp(0, maxX);
+            final by = (srcY - shiftY).round().clamp(0, maxY);
 
-            r = opticalSource.getPixel(rx, ry).r.toDouble();
-            if (caStrength > 0.70) {
-              // Uncorrected single-element plastic lens shifts Green subtly too for 3-channel fringing
-              final gx = (srcX + shiftX * 0.35).round().clamp(0, width - 1);
-              final gy = (srcY - shiftY * 0.25).round().clamp(0, height - 1);
-              g = opticalSource.getPixel(gx, gy).g.toDouble();
+            r = opticalBytes[ry * rowStride + (rx << 2)].toDouble();
+            if (hasGreenCa) {
+              final gx = (srcX + shiftX * 0.35).round().clamp(0, maxX);
+              final gy = (srcY - shiftY * 0.25).round().clamp(0, maxY);
+              g = opticalBytes[gy * rowStride + (gx << 2) + 1].toDouble();
             }
-            b = opticalSource.getPixel(bx, by).b.toDouble();
+            b = opticalBytes[by * rowStride + (bx << 2) + 2].toDouble();
           }
         } else {
-          r = pixel.r.toDouble();
-          g = pixel.g.toDouble();
-          b = pixel.b.toDouble();
+          r = data[idx].toDouble();
+          g = data[idx + 1].toDouble();
+          b = data[idx + 2].toDouble();
         }
 
         // STAGE 2: Specular Highlight Halation & Nikon SIC Emerald-Magenta Ghost Flare
-        if (bloom != null) {
-          final normX = x / width;
-          if (filter.halationStrength > 0.04) {
-            final halo = (bloom.sample(normX, normY) * bloom.strength)
-                .clamp(0.0, 1.0);
+        if (hasHalation || hasSicFlare) {
+          final normX = x * invW;
+          if (hasHalation) {
+            final halo =
+                (bloom.sample(normX, normY) * bloom.strength).clamp(0.0, 1.0);
             if (halo > 0.002) {
-              final dstR = (r / 255.0).clamp(0.0, 1.0);
-              final dstG = (g / 255.0).clamp(0.0, 1.0);
-              final dstB = (b / 255.0).clamp(0.0, 1.0);
+              final dstR = (r * inv255).clamp(0.0, 1.0);
+              final dstG = (g * inv255).clamp(0.0, 1.0);
+              final dstB = (b * inv255).clamp(0.0, 1.0);
 
               final srcR = (bloom.tintR * halo).clamp(0.0, 1.0);
               final srcG = (bloom.tintG * halo).clamp(0.0, 1.0);
@@ -973,21 +1385,20 @@ class ImageProcessor {
             }
           }
 
-          // Opposite-axis optical ghost flare in emerald/magenta SIC coating tint
-          if (filter.sicFlareStrength > 0.04) {
+          if (hasSicFlare) {
             final ghostSample = bloom.sample(1.0 - normX, 1.0 - normY);
             if (ghostSample > 0.14) {
-              final flare = ((ghostSample - 0.14) * filter.sicFlareStrength * 0.45)
-                  .clamp(0.0, 0.45);
-              // Emerald center shifting subtly toward magenta near outer edge
+              final flare =
+                  ((ghostSample - 0.14) * filter.sicFlareStrength * 0.45)
+                      .clamp(0.0, 0.45);
               final edgeMix = (distSq * 0.5).clamp(0.0, 1.0);
               final fR = (0.14 + 0.56 * edgeMix) * flare;
               final fG = (0.76 - 0.46 * edgeMix) * flare;
               final fB = (0.54 + 0.34 * edgeMix) * flare;
 
-              final dstR = (r / 255.0).clamp(0.0, 1.0);
-              final dstG = (g / 255.0).clamp(0.0, 1.0);
-              final dstB = (b / 255.0).clamp(0.0, 1.0);
+              final dstR = (r * inv255).clamp(0.0, 1.0);
+              final dstG = (g * inv255).clamp(0.0, 1.0);
+              final dstB = (b * inv255).clamp(0.0, 1.0);
 
               r = (1.0 - (1.0 - dstR) * (1.0 - fR)) * 255.0;
               g = (1.0 - (1.0 - dstG) * (1.0 - fG)) * 255.0;
@@ -996,100 +1407,141 @@ class ImageProcessor {
           }
         }
 
-        // STAGE 3: Film Chemical Color Matrix + Selective HSL + Tone Curve + Split Toning
-        var nr = m[0] * r + m[1] * g + m[2] * b + m[4];
-        var ng = m[5] * r + m[6] * g + m[7] * b + m[9];
-        var nb = m[10] * r + m[11] * g + m[12] * b + m[14];
+        // STAGE 3: Fused 17x17x17 3D LUT trilinear lookup
+        // (ColorMatrix + Selective HSL + Film Tone Curve + Split Toning)
+        final fr = (r < 0.0 ? 0.0 : (r > 255.0 ? 255.0 : r)) * lutScale;
+        final fg = (g < 0.0 ? 0.0 : (g > 255.0 ? 255.0 : g)) * lutScale;
+        final fb = (b < 0.0 ? 0.0 : (b > 255.0 ? 255.0 : b)) * lutScale;
 
-        if (hasSelectiveHsl) {
-          final adjusted = applySelectiveHsl(nr, ng, nb, hsl);
-          nr = adjusted.$1;
-          ng = adjusted.$2;
-          nb = adjusted.$3;
-        }
+        final r0 = fr.toInt();
+        final g0 = fg.toInt();
+        final b0 = fb.toInt();
+        final r1 = r0 < lutMax ? r0 + 1 : lutMax;
+        final g1 = g0 < lutMax ? g0 + 1 : lutMax;
+        final b1 = b0 < lutMax ? b0 + 1 : lutMax;
+        final dr = fr - r0;
+        final dg = fg - g0;
+        final db = fb - b0;
+        final idr = 1.0 - dr;
+        final idg = 1.0 - dg;
+        final idb = 1.0 - db;
 
-        nr = lut[nr.clamp(0.0, 255.0).round()];
-        ng = lut[ng.clamp(0.0, 255.0).round()];
-        nb = lut[nb.clamp(0.0, 255.0).round()];
+        final oR0 = r0 * strideR;
+        final oR1 = r1 * strideR;
+        final oG0 = g0 * strideG;
+        final oG1 = g1 * strideG;
+        final oB0 = b0 * 3;
+        final oB1 = b1 * 3;
 
-        final lum = (0.299 * nr + 0.587 * ng + 0.114 * nb) / 255.0;
-        final shadowWeight = (1.0 - lum) * (1.0 - lum) * 0.36;
-        final highlightWeight = lum * lum * hStrength;
+        final c000 = oR0 + oG0 + oB0;
+        final c001 = oR0 + oG0 + oB1;
+        final c010 = oR0 + oG1 + oB0;
+        final c011 = oR0 + oG1 + oB1;
+        final c100 = oR1 + oG0 + oB0;
+        final c101 = oR1 + oG0 + oB1;
+        final c110 = oR1 + oG1 + oB0;
+        final c111 = oR1 + oG1 + oB1;
 
-        nr = nr * (1.0 - shadowWeight) + sR * shadowWeight;
-        ng = ng * (1.0 - shadowWeight) + sG * shadowWeight;
-        nb = nb * (1.0 - shadowWeight) + sB * shadowWeight;
+        final w000 = idr * idg * idb;
+        final w001 = idr * idg * db;
+        final w010 = idr * dg * idb;
+        final w011 = idr * dg * db;
+        final w100 = dr * idg * idb;
+        final w101 = dr * idg * db;
+        final w110 = dr * dg * idb;
+        final w111 = dr * dg * db;
 
-        nr = nr * (1.0 - highlightWeight) + hR * highlightWeight;
-        ng = ng * (1.0 - highlightWeight) + hG * highlightWeight;
-        nb = nb * (1.0 - highlightWeight) + hB * highlightWeight;
+        var nr = cube[c000] * w000 +
+            cube[c001] * w001 +
+            cube[c010] * w010 +
+            cube[c011] * w011 +
+            cube[c100] * w100 +
+            cube[c101] * w101 +
+            cube[c110] * w110 +
+            cube[c111] * w111;
+        var ng = cube[c000 + 1] * w000 +
+            cube[c001 + 1] * w001 +
+            cube[c010 + 1] * w010 +
+            cube[c011 + 1] * w011 +
+            cube[c100 + 1] * w100 +
+            cube[c101 + 1] * w101 +
+            cube[c110 + 1] * w110 +
+            cube[c111 + 1] * w111;
+        var nb = cube[c000 + 2] * w000 +
+            cube[c001 + 2] * w001 +
+            cube[c010 + 2] * w010 +
+            cube[c011 + 2] * w011 +
+            cube[c100 + 2] * w100 +
+            cube[c101 + 2] * w101 +
+            cube[c110 + 2] * w110 +
+            cube[c111 + 2] * w111;
 
-        // STAGE 4: Optical Vignette, Direct Flash Fall-off (TLA 200 / T2 / Mju-II / QuickSnap), & Light Leak
-        if (filter.directFlashStrength > 0.01) {
-          final flashStr = filter.directFlashStrength;
-          final isOverpowered = flashStr > 0.85;
-          final isDisposableMudFlash = filter.shadowLift >= 0.07;
-          // Crisp on-camera center flash sheen + inverse-square background fall-off
-          final centerWeight = (1.0 - (distSq / (isOverpowered ? 0.52 : 0.60)))
-              .clamp(0.0, 1.0);
+        final lum = (0.299 * nr + 0.587 * ng + 0.114 * nb) * inv255;
+
+        // STAGE 4: Optical Vignette, Direct Flash Fall-off, & Light Leak
+        if (hasDirectFlash) {
+          final centerWeight =
+              (1.0 - (distSq / (isOverpoweredFlash ? 0.52 : 0.60)))
+                  .clamp(0.0, 1.0);
           final centerBoost = 1.0 +
               (centerWeight *
                   centerWeight *
-                  (isOverpowered || isDisposableMudFlash ? 0.24 : 0.16) *
+                  (isOverpoweredFlash || isDisposableMudFlash ? 0.24 : 0.16) *
                   flashStr);
           final edgeFalloff =
-              ((distSq - (isOverpowered ? 0.16 : 0.22)) / 1.78).clamp(0.0, 1.0);
+              ((distSq - (isOverpoweredFlash ? 0.16 : 0.22)) / 1.78)
+                  .clamp(0.0, 1.0);
           final bgDrop = 1.0 -
               (edgeFalloff *
                   edgeFalloff *
-                  (isOverpowered ? 0.78 : 0.56) *
+                  (isOverpoweredFlash ? 0.78 : 0.56) *
                   flashStr);
           final flashGain = centerBoost * bgDrop;
           nr *= flashGain;
           ng *= flashGain;
           nb *= flashGain;
-          // Disposable flash background falls into foggy greenish-black mud instead of pure digital black
+
           if (isDisposableMudFlash && edgeFalloff > 0.05) {
             final mudMix = (edgeFalloff * edgeFalloff * 0.42 * flashStr)
                 .clamp(0.0, 0.45);
-            nr = nr * (1.0 - mudMix) + sR * mudMix;
-            ng = ng * (1.0 - mudMix) + sG * mudMix;
-            nb = nb * (1.0 - mudMix) + sB * mudMix;
+            final invMud = 1.0 - mudMix;
+            nr = nr * invMud + sR * mudMix;
+            ng = ng * invMud + sG * mudMix;
+            nb = nb * invMud + sB * mudMix;
           }
-          // Crisp specular subject highlight pop / flat disposable hotspot near center
+
           final specThreshold = isDisposableMudFlash
               ? 0.52
-              : (isOverpowered ? 0.62 : 0.68);
+              : (isOverpoweredFlash ? 0.62 : 0.68);
           if (centerWeight > 0.22 && lum > specThreshold) {
             final spec = (lum - specThreshold) *
                 centerWeight *
                 flashStr *
-                (isOverpowered ? 48.0 : 36.0);
+                (isOverpoweredFlash ? 48.0 : 36.0);
             nr += spec;
-            ng += spec * (isOverpowered ? 0.99 : 0.98);
-            nb += spec * (isOverpowered ? 0.97 : 0.94);
+            ng += spec * (isOverpoweredFlash ? 0.99 : 0.98);
+            nb += spec * (isOverpoweredFlash ? 0.97 : 0.94);
           }
         }
 
-        if (vignetteStrength > 0.001) {
-          if (filter.tunnelVignette && distSq > 0.04) {
-            // Tight circular tunnel vignette (Lomo LC-A 45%–55% / Holga 6x6 mask 40%–50% feather)
-            final span = filter.holgaSweetSpotOptics ? 1.36 : 1.48;
+        if (hasVignette) {
+          if (tunnelVignette && distSq > 0.04) {
+            final span = isHolga ? 1.36 : 1.48;
             final t = ((distSq - 0.04) / span).clamp(0.0, 1.0);
             final smoothFalloff = t * t * (3.0 - 2.0 * t);
-            final mult = filter.holgaSweetSpotOptics ? 1.48 : 1.42;
-            final factor = (1.0 - (smoothFalloff * vignetteStrength * mult))
-                .clamp(0.03, 1.0);
+            final mult = isHolga ? 1.48 : 1.42;
+            final factor =
+                (1.0 - (smoothFalloff * vignetteStrength * mult)).clamp(0.03, 1.0);
             nr *= factor;
             ng *= factor;
             nb *= factor;
-            // Holga plastic body: outer corners fade saturation slightly & shift cool-purple
-            if (filter.holgaSweetSpotOptics && distSq > 0.42) {
+            if (isHolga && distSq > 0.42) {
               final shiftW = ((distSq - 0.42) / 1.58).clamp(0.0, 1.0) * 0.28;
+              final invShift = 1.0 - shiftW;
               final gray = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-              nr = nr * (1.0 - shiftW) + (gray + 5.0) * shiftW;
-              ng = ng * (1.0 - shiftW) + (gray - 2.0) * shiftW;
-              nb = nb * (1.0 - shiftW) + (gray + 8.0) * shiftW;
+              nr = nr * invShift + (gray + 5.0) * shiftW;
+              ng = ng * invShift + (gray - 2.0) * shiftW;
+              nb = nb * invShift + (gray + 8.0) * shiftW;
             }
           } else if (distSq > 0.08) {
             final t = ((distSq - 0.08) / 1.92).clamp(0.0, 1.0);
@@ -1101,94 +1553,69 @@ class ImageProcessor {
           }
         }
 
-        if (leakStrength > 0.001) {
-          final normX = x / width;
-          if (filter.verticalDoorLightLeak) {
-            // Lomo LC-A / Holga 120N film-door leak: fiery vertical #FF2A00–#FF9900 streaks on left/right edges
-            final rxCenter = (0.91 + leakShiftX).clamp(0.84, 0.96);
-            final lxCenter = (0.05 - leakShiftX * 0.6).clamp(0.02, 0.11);
-            final rightStreak =
-                math.exp(-((normX - rxCenter) * (normX - rxCenter)) / 0.0038) *
-                    (0.70 + 0.30 * math.sin(normY * math.pi * 2.2 + leakPhase)) *
-                    leakStrength;
-            final leftStreak =
-                math.exp(-((normX - lxCenter) * (normX - lxCenter)) / 0.0022) *
-                    (0.55 + 0.45 * math.cos(normY * math.pi * 1.6 - leakPhase)) *
-                    leakStrength *
-                    0.72;
-            final hotCore = math.exp(
-                    -((normX - (rxCenter + 0.015)) * (normX - (rxCenter + 0.015))) /
-                        0.0007) *
-                leakStrength *
-                0.55;
+        if (hasLeak) {
+          if (doorRightX != null) {
+            final rightStreak = doorRightX[x] * doorRightY;
+            final leftStreak = doorLeftX![x] * doorLeftY;
+            final hotCore = doorHotX![x];
             final totalRed = rightStreak + leftStreak;
 
             nr += 240.0 * totalRed + 210.0 * hotCore;
             ng += 68.0 * totalRed + 130.0 * hotCore;
             nb += 8.0 * totalRed + 18.0 * hotCore;
           } else if (filter.curvedBarrelLightLeak) {
-            // Aging Olympus µ[mju:]-II rubber lens-barrel seal: thin curved orange-white arc on edge
-            final ax = normX - 1.16;
-            final ay = (normY - 0.50) * 1.15;
-            final arcDist = math.sqrt(ax * ax + ay * ay);
-            final ringDelta = (arcDist - 0.36).abs();
-            final thinArc =
-                math.exp(-(ringDelta * ringDelta) / 0.0028) * leakStrength;
-            final softHalo =
-                math.exp(-(ringDelta * ringDelta) / 0.016) * leakStrength * 0.48;
-            final edgeFade = ((normX - 0.52) / 0.48).clamp(0.0, 1.0);
-            final core = thinArc * edgeFade;
-            final glow = softHalo * edgeFade;
+            final normX = x * invW;
+            if (normX > 0.52) {
+              final ax = normX - 1.16;
+              final ay = (normY - 0.50) * 1.15;
+              final arcDist = math.sqrt(ax * ax + ay * ay);
+              final ringDelta = (arcDist - 0.36).abs();
+              final thinArc =
+                  math.exp(-(ringDelta * ringDelta) / 0.0028) * leakStrength;
+              final softHalo =
+                  math.exp(-(ringDelta * ringDelta) / 0.016) * leakStrength * 0.48;
+              final edgeFade = ((normX - 0.52) / 0.48).clamp(0.0, 1.0);
+              final core = thinArc * edgeFade;
+              final glow = softHalo * edgeFade;
 
-            nr += 210.0 * core + 175.0 * glow;
-            ng += 155.0 * core + 72.0 * glow;
-            nb += 96.0 * core + 20.0 * glow;
+              nr += 210.0 * core + 175.0 * glow;
+              ng += 155.0 * core + 72.0 * glow;
+              nb += 96.0 * core + 20.0 * glow;
+            }
           } else {
+            final normX = x * invW;
             final band1 = ((normX - 0.64) / 0.36).clamp(0.0, 1.0);
-            final verticalWave =
-                0.65 + 0.35 * math.sin(normY * math.pi * 1.4 - 0.4);
-            final leak1 = band1 * band1 * verticalWave * leakStrength;
-            final cornerDist =
-                math.sqrt(normX * normX + (1.0 - normY) * (1.0 - normY));
-            final leak2 = ((0.45 - cornerDist) / 0.45).clamp(0.0, 1.0);
-            final cornerBurn = leak2 * leak2 * leakStrength * 0.45;
-
+            final leak1 = band1 * band1 * genericLeakY * leakStrength;
+            final cornerDistSq = normX * normX + oneMinusNormYSq;
+            var cornerBurn = 0.0;
+            if (cornerDistSq < 0.2025) {
+              final leak2 = (0.45 - math.sqrt(cornerDistSq)) / 0.45;
+              cornerBurn = leak2 * leak2 * leakStrength * 0.45;
+            }
             nr += 165.0 * leak1 + 120.0 * cornerBurn;
             ng += 52.0 * leak1 + 38.0 * cornerBurn;
             nb += 14.0 * leak1 + 26.0 * cornerBurn;
           }
         }
 
-        // Optional Polaroid 600 horizontal roller pressure marks & top-corner opacification fog
-        if (filter.polaroidChemistryArtifacts) {
-          final normX = x / width;
-          // Faint horizontal roller pressure lines across developer spread
-          final rollerBand = math.sin(normY * math.pi * 22.0) * 0.5 + 0.5;
-          final rollerTint = (rollerBand * rollerBand * 6.5) - 2.5;
+        if (hasPolaroidArtifacts) {
           nr += rollerTint;
           ng += rollerTint;
           nb += rollerTint * 1.1;
 
-          // Milky blue-white opacification failure streaks near top edge/corners
-          if (normY < 0.26) {
-            final topFade = ((0.26 - normY) / 0.26);
-            final streakWave =
-                0.55 + 0.45 * math.sin(normX * math.pi * 5.0 + 0.8);
-            final cornerWeight =
-                0.35 + 0.65 * ((normX - 0.5).abs() * 2.0).clamp(0.0, 1.0);
-            final fog = (topFade * topFade * streakWave * cornerWeight * 0.36)
-                .clamp(0.0, 0.38);
-            nr = nr * (1.0 - fog) + 216.0 * fog;
-            ng = ng * (1.0 - fog) + 234.0 * fog;
-            nb = nb * (1.0 - fog) + 244.0 * fog;
+          if (topFadeSq > 0.0) {
+            final fog = (topFadeSq * polaroidFogX![x]).clamp(0.0, 0.38);
+            final invFog = 1.0 - fog;
+            nr = nr * invFog + 216.0 * fog;
+            ng = ng * invFog + 234.0 * fog;
+            nb = nb * invFog + 244.0 * fog;
           }
         }
 
         // STAGE 5: Monochromatic Organic Film Grain (concentrated in midtones & shadows)
-        if (grainBase > 0.01) {
+        if (hasGrain) {
           seed = (seed * 1664525 + 1013904223) & 0x7FFFFFFF;
-          final rawNoise = (seed / 0x7FFFFFFF) * 2.0 - 1.0;
-          // Peaks in midtones & shadows, tapers gently out in bright highlights.
+          final rawNoise = (seed * (2.0 / 0x7FFFFFFF)) - 1.0;
           final highlightRollOff = (1.0 - lum * lum).clamp(0.08, 1.0);
           final midtoneBoost = 0.45 + 0.55 * (4.0 * lum * (1.0 - lum));
           final monoGrain = rawNoise * grainBase * highlightRollOff * midtoneBoost;
@@ -1197,10 +1624,10 @@ class ImageProcessor {
           nb += monoGrain;
         }
 
-        pixel
-          ..r = nr.clamp(0.0, 255.0).round()
-          ..g = ng.clamp(0.0, 255.0).round()
-          ..b = nb.clamp(0.0, 255.0).round();
+        data[idx] = _clampByte((nr + 0.5).toInt());
+        data[idx + 1] = _clampByte((ng + 0.5).toInt());
+        data[idx + 2] = _clampByte((nb + 0.5).toInt());
+        data[idx + 3] = 255;
       }
     }
   }
@@ -1222,7 +1649,9 @@ class ImageProcessor {
     final margin = math.max(18, (image.width * 0.05).round());
 
     final x = math.max(
-        margin, image.width - (label.length * approxCharWidth) - margin);
+      margin,
+      image.width - (label.length * approxCharWidth) - margin,
+    );
     final y = math.max(margin, image.height - approxHeight - margin);
 
     final mainR = (colorValue >> 16) & 0xFF;
@@ -1236,10 +1665,11 @@ class ImageProcessor {
         font: font,
         x: x + offset.$1,
         y: y + offset.$2,
-        color: img.ColorRgb8(
+        color: img.ColorRgba8(
           (mainR * 0.72).round(),
           (mainG * 0.36).round(),
           (mainB * 0.25).round(),
+          255,
         ),
       );
     }
@@ -1249,7 +1679,7 @@ class ImageProcessor {
       font: font,
       x: x,
       y: y,
-      color: img.ColorRgb8(mainR, mainG, mainB),
+      color: img.ColorRgba8(mainR, mainG, mainB, 255),
     );
   }
 
@@ -1258,50 +1688,61 @@ class ImageProcessor {
   static void _applyRoughHolgaFilmBorder(img.Image image) {
     final width = image.width;
     final height = image.height;
+    final data = _rgbaBytes(image);
+    final rowStride = width << 2;
     final baseBorder = math.max(8, (math.min(width, height) * 0.032).round());
     final cornerRad = baseBorder * 1.6;
+    final cornerRadSq = cornerRad * cornerRad;
+    final invW = 1.0 / math.max(1, width);
+    final invH = 1.0 / math.max(1, height);
+
+    final topEdges = Int32List(width);
+    final bottomEdges = Int32List(width);
+    for (var x = 0; x < width; x++) {
+      final nx = x * invW;
+      topEdges[x] = baseBorder +
+          (math.sin(nx * 31.0 + 0.5) * 1.5 + math.cos(nx * 61.0) * 1.0).round();
+      bottomEdges[x] = height -
+          baseBorder -
+          1 +
+          (math.cos(nx * 27.0 + 1.3) * 1.9 + math.sin(nx * 59.0) * 1.0).round();
+    }
 
     for (var y = 0; y < height; y++) {
-      final ny = y / math.max(1, height);
+      final ny = y * invH;
       final leftEdge = baseBorder +
           (math.sin(ny * 29.0) * 1.6 + math.cos(ny * 71.0) * 1.1).round();
       final rightEdge = width -
           baseBorder -
           1 +
           (math.cos(ny * 23.0 + 0.9) * 1.8 + math.sin(ny * 67.0) * 1.0).round();
+      final row = y * rowStride;
 
       for (var x = 0; x < width; x++) {
-        final nx = x / math.max(1, width);
-        final topEdge = baseBorder +
-            (math.sin(nx * 31.0 + 0.5) * 1.5 + math.cos(nx * 61.0) * 1.0)
-                .round();
-        final bottomEdge = height -
-            baseBorder -
-            1 +
-            (math.cos(nx * 27.0 + 1.3) * 1.9 + math.sin(nx * 59.0) * 1.0)
-                .round();
+        final topEdge = topEdges[x];
+        final bottomEdge = bottomEdges[x];
 
         var outside =
             x < leftEdge || x > rightEdge || y < topEdge || y > bottomEdge;
 
-        // Slightly rounded rough corners of the Holga 6x6 plastic film gate
         if (!outside) {
           final dxCorner = math.min(x - leftEdge, rightEdge - x);
           final dyCorner = math.min(y - topEdge, bottomEdge - y);
           if (dxCorner < cornerRad && dyCorner < cornerRad) {
             final cx = cornerRad - dxCorner;
             final cy = cornerRad - dyCorner;
-            if (cx * cx + cy * cy > cornerRad * cornerRad) {
+            if (cx * cx + cy * cy > cornerRadSq) {
               outside = true;
             }
           }
         }
 
         if (outside) {
-          image.getPixel(x, y)
-            ..r = 10
-            ..g = 9
-            ..b = 11;
+          final idx = row + (x << 2);
+          data[idx] = 10;
+          data[idx + 1] = 9;
+          data[idx + 2] = 11;
+          data[idx + 3] = 255;
         }
       }
     }
@@ -1314,40 +1755,65 @@ class ImageProcessor {
     final topBorder = sideBorder;
     final bottomBorder = math.max(54, (photo.width * 0.297).round());
 
+    final canvasW = photo.width + sideBorder * 2;
+    final canvasH = photo.height + topBorder + bottomBorder;
     final canvas = img.Image(
-      width: photo.width + sideBorder * 2,
-      height: photo.height + topBorder + bottomBorder,
+      width: canvasW,
+      height: canvasH,
+      numChannels: 4,
+      format: img.Format.uint8,
     );
-    img.fill(canvas, color: img.ColorRgb8(246, 245, 240)); // #F6F5F0
+    final dst = _rgbaBytes(canvas);
+    final src = _rgbaBytes(photo);
+    final dstStride = canvasW << 2;
+    final srcStride = photo.width << 2;
 
-    // Subtle organic matte instant-paper fiber texture on the frame
+    // Subtle organic matte instant-paper fiber texture on the border
     var paperSeed = 0x600F6F5;
-    for (var y = 0; y < canvas.height; y++) {
-      final insideY = y >= topBorder && y < topBorder + photo.height;
-      for (var x = 0; x < canvas.width; x++) {
-        if (insideY && x >= sideBorder && x < sideBorder + photo.width) {
+    final photoBottom = topBorder + photo.height;
+    final photoRight = sideBorder + photo.width;
+    for (var y = 0; y < canvasH; y++) {
+      final insideY = y >= topBorder && y < photoBottom;
+      final row = y * dstStride;
+      for (var x = 0; x < canvasW; x++) {
+        if (insideY && x >= sideBorder && x < photoRight) {
           continue;
         }
         paperSeed = (paperSeed * 1664525 + 1013904223) & 0x7FFFFFFF;
-        final delta = ((paperSeed & 7) - 3);
-        canvas.getPixel(x, y)
-          ..r = (246 + delta).clamp(238, 252)
-          ..g = (245 + delta).clamp(237, 251)
-          ..b = (240 + delta).clamp(232, 247);
+        final delta = (paperSeed & 7) - 3;
+        final idx = row + (x << 2);
+        dst[idx] = (246 + delta).clamp(238, 252);
+        dst[idx + 1] = (245 + delta).clamp(237, 251);
+        dst[idx + 2] = (240 + delta).clamp(232, 247);
+        dst[idx + 3] = 255;
       }
     }
 
-    img.drawRect(
-      canvas,
-      x1: sideBorder - 2,
-      y1: topBorder - 2,
-      x2: sideBorder + photo.width + 1,
-      y2: topBorder + photo.height + 1,
-      color: img.ColorRgb8(216, 213, 205),
-      thickness: 2,
-    );
+    // 2px crisp inner frame shadow edge around photo window
+    final bLeft = sideBorder - 2;
+    final bRight = photoRight + 1;
+    final bTop = topBorder - 2;
+    final bBottom = photoBottom + 1;
+    for (var y = bTop; y <= bBottom; y++) {
+      final row = y * dstStride;
+      final isEdgeRow = y < topBorder || y >= photoBottom;
+      for (var x = bLeft; x <= bRight; x++) {
+        if (!isEdgeRow && x >= sideBorder && x < photoRight) continue;
+        final idx = row + (x << 2);
+        dst[idx] = 216;
+        dst[idx + 1] = 213;
+        dst[idx + 2] = 205;
+        dst[idx + 3] = 255;
+      }
+    }
 
-    img.compositeImage(canvas, photo, dstX: sideBorder, dstY: topBorder);
+    // Fast row-by-row copy of photo RGBA bytes into the frame window
+    for (var y = 0; y < photo.height; y++) {
+      final srcStart = y * srcStride;
+      final dstStart = (topBorder + y) * dstStride + (sideBorder << 2);
+      dst.setRange(dstStart, dstStart + srcStride, src, srcStart);
+    }
+
     return canvas;
   }
 }
@@ -1376,15 +1842,17 @@ class _BloomField {
     final fy = (v * (height - 1)).clamp(0.0, (height - 1).toDouble());
     final x0 = fx.floor();
     final y0 = fy.floor();
-    final x1 = math.min(x0 + 1, width - 1);
-    final y1 = math.min(y0 + 1, height - 1);
+    final x1 = x0 + 1 < width ? x0 + 1 : width - 1;
+    final y1 = y0 + 1 < height ? y0 + 1 : height - 1;
     final tx = fx - x0;
     final ty = fy - y0;
 
-    final v00 = values[y0 * width + x0];
-    final v10 = values[y0 * width + x1];
-    final v01 = values[y1 * width + x0];
-    final v11 = values[y1 * width + x1];
+    final row0 = y0 * width;
+    final row1 = y1 * width;
+    final v00 = values[row0 + x0];
+    final v10 = values[row0 + x1];
+    final v01 = values[row1 + x0];
+    final v11 = values[row1 + x1];
 
     final top = v00 + (v10 - v00) * tx;
     final bottom = v01 + (v11 - v01) * tx;

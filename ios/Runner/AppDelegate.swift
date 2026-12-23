@@ -66,6 +66,40 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       }
       renderVintageVideo(sourcePath: sourcePath, outputPath: outputPath, args: args, result: result)
 
+    case "decodePhotoToRgba":
+      guard let args = call.arguments as? [String: Any],
+            let sourcePath = args["sourcePath"] as? String,
+            let outputRawPath = args["outputRawPath"] as? String else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing decode paths", details: nil))
+        return
+      }
+      let maxLongEdge = (args["maxLongEdge"] as? Int) ?? 2048
+      decodePhotoToRgba(
+        sourcePath: sourcePath,
+        outputRawPath: outputRawPath,
+        maxLongEdge: maxLongEdge,
+        result: result
+      )
+
+    case "encodeRgbaToJpeg":
+      guard let args = call.arguments as? [String: Any],
+            let rawPath = args["rawPath"] as? String,
+            let outputPath = args["outputPath"] as? String,
+            let width = args["width"] as? Int,
+            let height = args["height"] as? Int else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing encode args", details: nil))
+        return
+      }
+      let quality = (args["quality"] as? Double) ?? 0.92
+      encodeRgbaToJpeg(
+        rawPath: rawPath,
+        width: width,
+        height: height,
+        outputPath: outputPath,
+        quality: quality,
+        result: result
+      )
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -96,6 +130,148 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     if let recent = locations.last {
       latestLocation = recent
+    }
+  }
+
+  // MARK: - Fast Native Hardware JPEG Decode / Encode (RGBA8888)
+
+  private func decodePhotoToRgba(
+    sourcePath: String,
+    outputRawPath: String,
+    maxLongEdge: Int,
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let sourceURL = URL(fileURLWithPath: sourcePath)
+      guard let imageSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "DECODE_FAILED", message: "Cannot open JPEG source", details: nil))
+        }
+        return
+      }
+
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxLongEdge,
+      ]
+
+      guard let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "DECODE_FAILED", message: "Failed to decode thumbnail", details: nil))
+        }
+        return
+      }
+
+      let width = cgImage.width
+      let height = cgImage.height
+      let bytesPerRow = width * 4
+      var rawData = Data(count: height * bytesPerRow)
+
+      let colorSpace = CGColorSpaceCreateDeviceRGB()
+      let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+
+      let drawn = rawData.withUnsafeMutableBytes { ptr -> Bool in
+        guard let base = ptr.baseAddress,
+              let ctx = CGContext(
+                data: base,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+              ) else {
+          return false
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+      }
+
+      guard drawn else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "DECODE_FAILED", message: "CGContext render failed", details: nil))
+        }
+        return
+      }
+
+      do {
+        try rawData.write(to: URL(fileURLWithPath: outputRawPath), options: .atomic)
+        DispatchQueue.main.async {
+          result(["width": width, "height": height])
+        }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "WRITE_FAILED", message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
+
+  private func encodeRgbaToJpeg(
+    rawPath: String,
+    width: Int,
+    height: Int,
+    outputPath: String,
+    quality: Double,
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let expectedSize = width * height * 4
+      guard let rawData = try? Data(contentsOf: URL(fileURLWithPath: rawPath)),
+            rawData.count == expectedSize,
+            let provider = CGDataProvider(data: rawData as CFData) else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "ENCODE_FAILED", message: "Invalid raw RGBA buffer", details: nil))
+        }
+        return
+      }
+
+      let colorSpace = CGColorSpaceCreateDeviceRGB()
+      let bitmapInfo = CGBitmapInfo(
+        rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+      )
+      guard let cgImage = CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: width * 4,
+        space: colorSpace,
+        bitmapInfo: bitmapInfo,
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: false,
+        intent: .defaultIntent
+      ) else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "ENCODE_FAILED", message: "Cannot construct CGImage", details: nil))
+        }
+        return
+      }
+
+      let outURL = URL(fileURLWithPath: outputPath)
+      guard let dest = CGImageDestinationCreateWithURL(outURL as CFURL, "public.jpeg" as CFString, 1, nil) else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "ENCODE_FAILED", message: "Cannot create JPEG destination", details: nil))
+        }
+        return
+      }
+
+      let props: [CFString: Any] = [
+        kCGImageDestinationLossyCompressionQuality: max(0.5, min(1.0, quality)),
+      ]
+      CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+      let ok = CGImageDestinationFinalize(dest)
+
+      DispatchQueue.main.async {
+        if ok {
+          result(true)
+        } else {
+          result(FlutterError(code: "ENCODE_FAILED", message: "Failed finalizing JPEG", details: nil))
+        }
+      }
     }
   }
 

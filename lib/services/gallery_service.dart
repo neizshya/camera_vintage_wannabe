@@ -1,10 +1,17 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-/// Handles saving rendered vintage photos & videos to iOS Photos, loading recent
-/// gallery items (photos + videos) for swipeable preview, and opening Photos.
+/// Handles saving rendered vintage photos & videos to iOS Photos / Android MediaStore,
+/// loading recent gallery items (photos + videos) for swipeable preview, and opening Photos.
 class GalleryService {
   const GalleryService();
+
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'com.neizshya.vintagecamera/metadata',
+  );
 
   Future<void> _ensureWritePermission() async {
     final hasPermission = await Gal.hasPermission(toAlbum: false);
@@ -12,20 +19,50 @@ class GalleryService {
       final granted = await Gal.requestPermission(toAlbum: false);
       if (!granted) {
         throw Exception(
-          'Izin Galeri Photos ditolak. Aktifkan izin Photos di Pengaturan iOS.',
+          'Izin Galeri ditolak. Aktifkan izin Photos/Media di Pengaturan perangkat.',
         );
       }
     }
   }
 
   Future<void> saveImage(String filePath) async {
+    if (Platform.isAndroid) {
+      await _saveAndroidMedia(filePath, isVideo: false);
+      return;
+    }
     await _ensureWritePermission();
     await Gal.putImage(filePath);
   }
 
   Future<void> saveVideo(String filePath) async {
+    if (Platform.isAndroid) {
+      await _saveAndroidMedia(filePath, isVideo: true);
+      return;
+    }
     await _ensureWritePermission();
     await Gal.putVideo(filePath);
+  }
+
+  Future<void> _saveAndroidMedia(
+    String filePath, {
+    required bool isVideo,
+  }) async {
+    try {
+      await _nativeChannel.invokeMethod<bool>(
+        'saveMediaToGallery',
+        <String, Object>{
+          'filePath': filePath,
+          'isVideo': isVideo,
+        },
+      );
+    } on MissingPluginException {
+      await _ensureWritePermission();
+      if (isVideo) {
+        await Gal.putVideo(filePath);
+      } else {
+        await Gal.putImage(filePath);
+      }
+    }
   }
 
   /// Loads recent photos and videos from iOS Photos (newest first).

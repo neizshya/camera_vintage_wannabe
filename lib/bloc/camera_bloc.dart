@@ -503,7 +503,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         capturedAt: capturedAt,
       );
       await _galleryService.saveImage(renderedPath);
-      final updatedGallery = await _safeLoadGallery();
 
       final photo = CapturedPhoto(
         filePath: renderedPath,
@@ -519,11 +518,13 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         state.copyWith(
           status: CameraStatus.saved,
           lastCapturedPhoto: photo,
-          galleryAssets: updatedGallery,
           shotCount: state.shotCount + 1,
           clearError: true,
         ),
       );
+      // Refresh the 60-item system gallery strip asynchronously so the shutter
+      // unlocks immediately after saving.
+      add(const GalleryRefreshed());
     } catch (e) {
       emit(
         state.copyWith(
