@@ -70,13 +70,23 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   Future<void> focusAt(Offset normalizedPoint) =>
       _cameraService.setFocusAndExposurePoint(normalizedPoint);
 
-  /// Deletes a photo or video from iOS Photos and updates BLoC gallery state.
+  /// Deletes a photo or video from Photos/MediaStore and updates BLoC gallery state.
   Future<bool> deleteGalleryAsset(String assetId) async {
     final deleted = await _galleryService.deleteAsset(assetId);
     if (deleted) {
       add(GalleryAssetRemoved(assetId));
     }
     return deleted;
+  }
+
+  /// Fetches the latest newest-first gallery assets right before opening Preview
+  /// so newly captured photos/videos always appear at index 0.
+  Future<List<AssetEntity>> fetchLatestGallery() async {
+    final recent = await _safeLoadGallery();
+    if (!isClosed) {
+      add(const GalleryRefreshed());
+    }
+    return recent;
   }
 
   /// Batch-deletes multiple photos/videos from iOS Photos with a single OS prompt.

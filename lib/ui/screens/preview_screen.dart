@@ -46,8 +46,33 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   bool get _usingGalleryAssets => _assets.isNotEmpty;
 
-  int get _itemCount =>
-      _usingGalleryAssets ? _assets.length : (_fallbackMedia != null ? 1 : 0);
+  /// True when a just-captured photo/video exists on disk and is newer than
+  /// the first item returned by the system gallery (e.g. MediaStore index lag
+  /// or Add-Only permissions), so it stays pinned as slide 1 / N.
+  bool get _prependFallback {
+    final fb = _fallbackMedia;
+    if (fb == null) return false;
+    if (!File(fb.filePath).existsSync()) return false;
+    if (_assets.isEmpty) return true;
+    return fb.capturedAt.isAfter(
+      _assets.first.createDateTime.add(const Duration(seconds: 3)),
+    );
+  }
+
+  int get _itemCount => (_prependFallback ? 1 : 0) + _assets.length;
+
+  AssetEntity? _assetForPage(int pageIndex) {
+    if (_prependFallback) {
+      if (pageIndex == 0) return null;
+      final assetIdx = pageIndex - 1;
+      return assetIdx >= 0 && assetIdx < _assets.length
+          ? _assets[assetIdx]
+          : null;
+    }
+    return pageIndex >= 0 && pageIndex < _assets.length
+        ? _assets[pageIndex]
+        : null;
+  }
 
   @override
   void initState() {
@@ -201,32 +226,36 @@ class _PreviewScreenState extends State<PreviewScreen> {
     if (_isDeleting || _itemCount == 0) return;
     HapticFeedback.mediumImpact();
 
-    if (_usingGalleryAssets) {
-      final target = _assets[_currentIndex];
+    final target = _assetForPage(_currentIndex);
+    if (target != null) {
       final isVideo = target.type == AssetType.video;
       final deleteFn = widget.onDeleteAsset;
       if (deleteFn == null) return;
 
       setState(() => _isDeleting = true);
       try {
-        // On iOS, PhotoManager.editor.deleteWithIds shows Apple's native confirmation sheet.
+        // On iOS/Android, PhotoManager.editor.deleteWithIds removes from gallery.
         final deleted = await deleteFn(target.id);
         if (!mounted) return;
         if (deleted) {
           _fullResCache.remove(target.id);
           _thumbCache.remove(target.id);
+          final assetIdx = _prependFallback ? _currentIndex - 1 : _currentIndex;
           setState(() {
-            _assets.removeAt(_currentIndex);
-            if (_currentIndex == 0) {
+            if (assetIdx >= 0 && assetIdx < _assets.length) {
+              _assets.removeAt(assetIdx);
+            }
+            if (!_prependFallback && _currentIndex == 0) {
               _fallbackMedia = null;
             }
-            if (_assets.isEmpty) {
+            final nextCount = _itemCount;
+            if (nextCount == 0) {
               _currentIndex = 0;
-            } else if (_currentIndex >= _assets.length) {
-              _currentIndex = _assets.length - 1;
+            } else if (_currentIndex >= nextCount) {
+              _currentIndex = nextCount - 1;
             }
           });
-          if (_assets.isNotEmpty && _pageController.hasClients) {
+          if (_itemCount > 0 && _pageController.hasClients) {
             _pageController.jumpToPage(_currentIndex);
           }
           _showStatusToast(
@@ -325,9 +354,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final currentAsset = _usingGalleryAssets && _currentIndex < _assets.length
-        ? _assets[_currentIndex]
-        : null;
+    final currentAsset = _assetForPage(_currentIndex);
+    final isCurrentVideo = currentAsset != null
+        ? currentAsset.type == AssetType.video
+        : (_fallbackMedia?.isVideo ?? false);
     final showGearBadge = _currentIndex == 0 && _fallbackMedia != null;
 
     return Scaffold(
@@ -343,7 +373,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
               _isSelectionMode
                   ? '${_selectedIds.length} DIPILIH'
                   : (_itemCount > 0
-                        ? '${currentAsset?.type == AssetType.video ? 'VIDEO' : 'ROLL'} ${_currentIndex + 1} / $_itemCount'
+                        ? '${isCurrentVideo ? 'VIDEO' : 'ROLL'} ${_currentIndex + 1} / $_itemCount'
                         : 'PREVIEW'),
               style: const TextStyle(
                 fontFamily: 'Courier',
@@ -354,7 +384,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
             ),
             if (_isSelectionMode)
               const Text(
-                'Hapus sekaligus (1× konfirmasi iOS)',
+                'Hapus sekaligus (1× konfirmasi)',
                 style: TextStyle(
                   fontFamily: 'Courier',
                   fontSize: 10,
@@ -364,6 +394,15 @@ class _PreviewScreenState extends State<PreviewScreen> {
             else if (currentAsset != null)
               Text(
                 '${_formatDateTime(currentAsset.createDateTime)} • ${currentAsset.width}×${currentAsset.height}',
+                style: const TextStyle(
+                  fontFamily: 'Courier',
+                  fontSize: 10.5,
+                  color: Color(0xFF9C968B),
+                ),
+              )
+            else if (_fallbackMedia != null)
+              Text(
+                _formatDateTime(_fallbackMedia!.capturedAt),
                 style: const TextStyle(
                   fontFamily: 'Courier',
                   fontSize: 10.5,
@@ -475,8 +514,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
                         setState(() => _currentIndex = index);
                       },
                       itemBuilder: (context, index) {
-                        if (_usingGalleryAssets) {
-                          final asset = _assets[index];
+                        final asset = _assetForPage(index);
+                        if (asset != null) {
                           if (asset.type == AssetType.video) {
                             return _VideoAssetPlayer(
                               key: ValueKey('video_asset_${asset.id}'),
@@ -497,8 +536,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                     ),
                   ),
                   if (showGearBadge) _buildCapturedGearBanner(),
-                  if (_usingGalleryAssets && _assets.length > 1)
-                    _buildFilmstripScrubber(),
+                  if (_itemCount > 1) _buildFilmstripScrubber(),
                 ],
               ),
       ),
@@ -767,16 +805,20 @@ class _PreviewScreenState extends State<PreviewScreen> {
         controller: _stripController,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         scrollDirection: Axis.horizontal,
-        itemCount: _assets.length,
+        itemCount: _itemCount,
         separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
-          final asset = _assets[index];
+          final asset = _assetForPage(index);
           final isActive = index == _currentIndex;
-          final isVideo = asset.type == AssetType.video;
+          final isVideo = asset != null
+              ? asset.type == AssetType.video
+              : (_fallbackMedia?.isVideo ?? false);
 
           return GestureDetector(
             onTap: () => _jumpToPage(index),
-            onLongPress: () => _enterSelectionMode(initialAssetId: asset.id),
+            onLongPress: asset != null
+                ? () => _enterSelectionMode(initialAssetId: asset.id)
+                : null,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               width: isActive ? 58 : 50,
@@ -794,20 +836,35 @@ class _PreviewScreenState extends State<PreviewScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  FutureBuilder<Uint8List?>(
-                    future: _loadThumb(asset),
-                    builder: (context, snapshot) {
-                      final data = snapshot.data;
-                      if (data == null) {
-                        return const ColoredBox(color: Color(0xFF21201D));
-                      }
-                      return Image.memory(
-                        data,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                      );
-                    },
-                  ),
+                  if (asset != null)
+                    FutureBuilder<Uint8List?>(
+                      future: _loadThumb(asset),
+                      builder: (context, snapshot) {
+                        final data = snapshot.data;
+                        if (data == null) {
+                          return const ColoredBox(color: Color(0xFF21201D));
+                        }
+                        return Image.memory(
+                          data,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                        );
+                      },
+                    )
+                  else if (_fallbackMedia != null && !_fallbackMedia!.isVideo)
+                    Image.file(
+                      File(_fallbackMedia!.filePath),
+                      fit: BoxFit.cover,
+                    )
+                  else
+                    const ColoredBox(
+                      color: Color(0xFF21201D),
+                      child: Icon(
+                        Icons.videocam_outlined,
+                        color: Colors.white54,
+                        size: 20,
+                      ),
+                    ),
                   if (isVideo)
                     Positioned(
                       right: 3,
@@ -822,7 +879,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                           borderRadius: BorderRadius.circular(3),
                         ),
                         child: Text(
-                          _formatDuration(asset.duration),
+                          asset != null ? _formatDuration(asset.duration) : 'VID',
                           style: const TextStyle(
                             fontFamily: 'Courier',
                             color: Colors.white,

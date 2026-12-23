@@ -19,6 +19,8 @@ class ViewfinderOverlay extends StatefulWidget {
     required this.status,
     required this.filter,
     this.statusMessage,
+    this.savedBannerText,
+    this.onSavedBannerTap,
     this.onFocusTap,
     this.onRetryInit,
     this.recordingStartedAt,
@@ -29,6 +31,8 @@ class ViewfinderOverlay extends StatefulWidget {
   final CameraStatus status;
   final FilterConfig filter;
   final String? statusMessage;
+  final String? savedBannerText;
+  final VoidCallback? onSavedBannerTap;
   final ValueChanged<Offset>? onFocusTap;
   final VoidCallback? onRetryInit;
   final DateTime? recordingStartedAt;
@@ -460,57 +464,128 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                     ),
                   ),
 
-                  // 13. Developing / Rendering status pill
-                  if ((widget.status == CameraStatus.capturing &&
-                          !_shutterCurtainClosed) ||
-                      widget.status == CameraStatus.processingVideo)
-                    Positioned(
-                      top: 12,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xDD141311),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: const Color(0xFFE09F3E),
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(
-                                width: 10,
-                                height: 10,
-                                child: CircularProgressIndicator(
-                                  color: Color(0xFFE09F3E),
-                                  strokeWidth: 1.6,
+                  // 13. Developing / Rendering / Saved status pill at top of viewfinder
+                  Positioned(
+                    top: 12,
+                    left: 10,
+                    right: 10,
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        child: ((widget.status == CameraStatus.capturing &&
+                                    !_shutterCurtainClosed) ||
+                                widget.status == CameraStatus.processingVideo)
+                            ? Container(
+                                key: const ValueKey('status_pill_developing'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 5,
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                widget.status == CameraStatus.processingVideo
-                                    ? 'RENDERING VIDEO...'
-                                    : 'DEVELOPING FILM...',
-                                style: const TextStyle(
-                                  fontFamily: 'Courier',
-                                  color: Color(0xFFE09F3E),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.0,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xDD141311),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: const Color(0xFFE09F3E),
+                                    width: 1,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 10,
+                                      height: 10,
+                                      child: CircularProgressIndicator(
+                                        color: Color(0xFFE09F3E),
+                                        strokeWidth: 1.6,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      widget.status ==
+                                              CameraStatus.processingVideo
+                                          ? 'RENDERING VIDEO...'
+                                          : 'DEVELOPING FILM...',
+                                      style: const TextStyle(
+                                        fontFamily: 'Courier',
+                                        color: Color(0xFFE09F3E),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 1.0,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : (widget.savedBannerText != null &&
+                                    widget.status != CameraStatus.recording)
+                                ? GestureDetector(
+                                    key: ValueKey(
+                                      'status_pill_saved_${widget.savedBannerText}',
+                                    ),
+                                    onTap: widget.onSavedBannerTap,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xE6141311),
+                                        borderRadius: BorderRadius.circular(20),
+                                        border: Border.all(
+                                          color: const Color(0xFFE09F3E),
+                                          width: 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.check_circle,
+                                            size: 13,
+                                            color: Color(0xFF56D48D),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              widget.savedBannerText!,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontFamily: 'Courier',
+                                                color: Color(0xFFF3EFE6),
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 0.4,
+                                              ),
+                                            ),
+                                          ),
+                                          if (widget.onSavedBannerTap !=
+                                              null) ...[
+                                            const SizedBox(width: 8),
+                                            const Text(
+                                              'PREVIEW',
+                                              style: TextStyle(
+                                                fontFamily: 'Courier',
+                                                color: Color(0xFFE09F3E),
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w900,
+                                                letterSpacing: 0.6,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('status_pill_empty'),
+                                  ),
                       ),
                     ),
+                  ),
                 ],
               ),
             ),

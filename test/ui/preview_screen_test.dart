@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:vintage_camera/models/captured_photo.dart';
 import 'package:vintage_camera/ui/screens/preview_screen.dart';
 
 class _MockAssetEntity extends Mock implements AssetEntity {}
@@ -117,5 +120,41 @@ void main() {
     expect(batchCalls.length, 1);
     expect(batchCalls.first, containsAll(<String>['photo_1', 'video_2']));
     expect(find.text('ROLL 1 / 1'), findsOneWidget);
+  });
+
+  testWidgets('pins freshly captured photo at index 0 ahead of older gallery items', (
+    tester,
+  ) async {
+    final olderAsset = createMockAsset(id: 'older_1', type: AssetType.image);
+    final tempDir = Directory.systemTemp.createTempSync('preview_test_');
+    final tempFile = File('${tempDir.path}/fresh.jpg')
+      ..writeAsBytesSync(<int>[0xFF, 0xD8, 0xFF, 0xD9]);
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    final freshPhoto = CapturedPhoto(
+      filePath: tempFile.path,
+      cameraName: 'Canon EOS 300',
+      lensName: 'EF 28-90mm',
+      filmName: 'EOS 300 Gold',
+      capturedAt: DateTime(2026, 12, 23, 11, 20),
+      savedToGallery: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PreviewScreen(
+          galleryAssets: [olderAsset],
+          latestCapturedPhoto: freshPhoto,
+          onOpenGallery: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Fresh photo pinned as slide 1 / 2 ahead of older gallery item.
+    expect(find.text('ROLL 1 / 2'), findsOneWidget);
+    expect(find.textContaining('Canon EOS 300'), findsOneWidget);
   });
 }

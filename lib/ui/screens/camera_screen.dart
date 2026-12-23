@@ -26,6 +26,8 @@ class _CameraScreenState extends State<CameraScreen>
     with WidgetsBindingObserver {
   String? _developingPolaroidPath;
   Timer? _polaroidDismissTimer;
+  String? _savedBannerText;
+  Timer? _savedBannerTimer;
 
   @override
   void initState() {
@@ -36,8 +38,26 @@ class _CameraScreenState extends State<CameraScreen>
   @override
   void dispose() {
     _polaroidDismissTimer?.cancel();
+    _savedBannerTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _showSavedBanner(String message) {
+    _savedBannerTimer?.cancel();
+    setState(() => _savedBannerText = message);
+    _savedBannerTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) {
+        setState(() => _savedBannerText = null);
+      }
+    });
+  }
+
+  void _dismissSavedBanner() {
+    _savedBannerTimer?.cancel();
+    if (_savedBannerText != null && mounted) {
+      setState(() => _savedBannerText = null);
+    }
   }
 
   void _triggerPolaroidDevelop(String filePath) {
@@ -71,14 +91,21 @@ class _CameraScreenState extends State<CameraScreen>
       body: SafeArea(
         child: BlocConsumer<CameraBloc, CameraState>(
           listenWhen: (previous, current) =>
+              (current.status == CameraStatus.capturing &&
+                  previous.status != CameraStatus.capturing) ||
+              (current.status == CameraStatus.processingVideo &&
+                  previous.status != CameraStatus.processingVideo) ||
               (current.status == CameraStatus.saved &&
                   previous.lastCapturedPhoto != current.lastCapturedPhoto) ||
               (current.status == CameraStatus.error &&
                   current.errorMessage != null &&
                   current.errorMessage != previous.errorMessage),
           listener: (context, state) {
-            final messenger = ScaffoldMessenger.of(context);
-            messenger.hideCurrentSnackBar();
+            if (state.status == CameraStatus.capturing ||
+                state.status == CameraStatus.processingVideo) {
+              _dismissSavedBanner();
+              return;
+            }
 
             if (state.status == CameraStatus.saved &&
                 state.lastCapturedPhoto != null) {
@@ -87,35 +114,15 @@ class _CameraScreenState extends State<CameraScreen>
               if (!isVideo && state.selectedCamera.hasPolaroidFrame) {
                 _triggerPolaroidDevelop(state.lastCapturedPhoto!.filePath);
               }
-              messenger.showSnackBar(
-                SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  backgroundColor: const Color(0xFF1B1A17),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    side: const BorderSide(color: Color(0xFFE09F3E), width: 1),
-                  ),
-                  duration: const Duration(seconds: 3),
-                  content: Text(
-                    isVideo
-                        ? 'VIDEO ${state.videoResolution.label} ${state.videoFps.label}FPS tersimpan ke Photos'
-                        : 'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${state.selectedFilm.name} tersimpan',
-                    style: const TextStyle(
-                      fontFamily: 'Courier',
-                      color: Color(0xFFF3EFE6),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  action: SnackBarAction(
-                    label: 'PREVIEW',
-                    textColor: const Color(0xFFE09F3E),
-                    onPressed: () => _openPreview(context, state),
-                  ),
-                ),
+              _showSavedBanner(
+                isVideo
+                    ? 'VIDEO ${state.videoResolution.label} ${state.videoFps.label}FPS TERSIMPAN'
+                    : 'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${state.selectedFilm.name} TERSIMPAN',
               );
             } else if (state.status == CameraStatus.error &&
                 state.errorMessage != null) {
+              final messenger = ScaffoldMessenger.of(context);
+              messenger.hideCurrentSnackBar();
               messenger.showSnackBar(
                 SnackBar(
                   behavior: SnackBarBehavior.floating,
@@ -150,6 +157,11 @@ class _CameraScreenState extends State<CameraScreen>
                           status: state.status,
                           filter: state.activeFilter,
                           statusMessage: state.errorMessage,
+                          savedBannerText: _savedBannerText,
+                          onSavedBannerTap: () {
+                            _dismissSavedBanner();
+                            _openPreview(context, state);
+                          },
                           onFocusTap: bloc.focusAt,
                           onRetryInit: () => bloc.add(const CameraInitialized()),
                           recordingStartedAt: state.recordingStartedAt,
@@ -406,6 +418,7 @@ class _CameraScreenState extends State<CameraScreen>
                       ? state.galleryAssets.first
                       : null,
                   fallbackFilePath: state.lastCapturedPhoto?.filePath,
+                  latestCapturedAt: state.lastCapturedPhoto?.capturedAt,
                   photoCount: state.galleryAssets.length,
                   onTap: state.isRecording
                       ? () {}
@@ -721,11 +734,15 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _openPreview(BuildContext context, CameraState state) async {
     final bloc = context.read<CameraBloc>();
+    final freshAssets = await bloc.fetchLatestGallery();
+    if (!context.mounted) return;
+    final current = bloc.state;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PreviewScreen(
-          galleryAssets: state.galleryAssets,
-          latestCapturedPhoto: state.lastCapturedPhoto,
+          galleryAssets:
+              freshAssets.isNotEmpty ? freshAssets : current.galleryAssets,
+          latestCapturedPhoto: current.lastCapturedPhoto,
           onOpenGallery: () => bloc.add(const GalleryOpened()),
           onDeleteAsset: bloc.deleteGalleryAsset,
           onDeleteAssets: bloc.deleteGalleryAssets,
@@ -834,12 +851,14 @@ class _GalleryThumbButton extends StatefulWidget {
     super.key,
     required this.latestAsset,
     required this.fallbackFilePath,
+    required this.latestCapturedAt,
     required this.photoCount,
     required this.onTap,
   });
 
   final AssetEntity? latestAsset;
   final String? fallbackFilePath;
+  final DateTime? latestCapturedAt;
   final int photoCount;
   final VoidCallback onTap;
 
@@ -941,7 +960,25 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
     );
   }
 
+  bool get _preferCapturedFallback {
+    final path = widget.fallbackFilePath;
+    if (path == null || path.endsWith('.mov') || path.endsWith('.mp4')) {
+      return false;
+    }
+    if (!File(path).existsSync()) return false;
+    final asset = widget.latestAsset;
+    if (asset == null) return true;
+    final capturedAt = widget.latestCapturedAt;
+    if (capturedAt == null) return false;
+    return capturedAt.isAfter(
+      asset.createDateTime.add(const Duration(seconds: 2)),
+    );
+  }
+
   Widget _buildPreviewContent() {
+    if (_preferCapturedFallback) {
+      return _buildFallbackContent();
+    }
     if (widget.latestAsset != null && _thumbFuture != null) {
       return FutureBuilder<Uint8List?>(
         future: _thumbFuture,

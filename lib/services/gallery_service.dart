@@ -65,7 +65,7 @@ class GalleryService {
     }
   }
 
-  /// Loads recent photos and videos from iOS Photos (newest first).
+  /// Loads recent photos and videos from iOS Photos / Android MediaStore (newest first).
   Future<List<AssetEntity>> loadRecentPhotos({int count = 60}) async {
     final permission = await PhotoManager.requestPermissionExtend();
     if (!permission.hasAccess) {
@@ -75,6 +75,12 @@ class GalleryService {
     final albums = await PhotoManager.getAssetPathList(
       type: RequestType.common,
       onlyAll: true,
+      filterOption: FilterOptionGroup(
+        orders: const [
+          OrderOption(type: OrderOptionType.createDate, asc: false),
+          OrderOption(type: OrderOptionType.updateDate, asc: false),
+        ],
+      ),
     );
     if (albums.isEmpty) {
       return const <AssetEntity>[];

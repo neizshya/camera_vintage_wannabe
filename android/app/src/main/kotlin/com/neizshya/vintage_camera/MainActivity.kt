@@ -436,10 +436,15 @@ class MainActivity : FlutterActivity() {
             } else {
                 "${Environment.DIRECTORY_DCIM}/VintageCamera"
             }
+            val nowMillis = System.currentTimeMillis()
+            val nowSeconds = nowMillis / 1000L
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.DATE_TAKEN, nowMillis)
+                put(MediaStore.MediaColumns.DATE_ADDED, nowSeconds)
+                put(MediaStore.MediaColumns.DATE_MODIFIED, nowSeconds)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
 
@@ -454,7 +459,11 @@ class MainActivity : FlutterActivity() {
                     }
                 } ?: throw IllegalStateException("Gagal membuka output stream MediaStore.")
 
+                val doneMillis = System.currentTimeMillis()
+                val doneSeconds = doneMillis / 1000L
                 val publishValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DATE_TAKEN, doneMillis)
+                    put(MediaStore.MediaColumns.DATE_MODIFIED, doneSeconds)
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
                 resolver.update(uri, publishValues, null, null)
