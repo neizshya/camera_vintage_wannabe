@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:camera/camera.dart';
@@ -67,7 +68,9 @@ class CameraService {
         preset,
         enableAudio: enableAudio,
         fps: targetFps,
-        imageFormatGroup: ImageFormatGroup.bgra8888,
+        imageFormatGroup: Platform.isIOS
+            ? ImageFormatGroup.bgra8888
+            : ImageFormatGroup.yuv420,
       );
       try {
         await candidate.initialize();
@@ -171,7 +174,9 @@ class CameraService {
       throw const CameraUnavailableException('Kamera belum siap untuk merekam.');
     }
     if (active.value.isRecordingVideo) return;
-    await active.prepareForVideoRecording();
+    if (Platform.isIOS) {
+      await active.prepareForVideoRecording();
+    }
     await active.startVideoRecording();
   }
 

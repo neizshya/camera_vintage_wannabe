@@ -963,7 +963,10 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
 
   Widget _buildFallbackContent() {
     final path = widget.fallbackFilePath;
-    if (path != null && File(path).existsSync() && !path.endsWith('.mov')) {
+    if (path != null &&
+        File(path).existsSync() &&
+        !path.endsWith('.mov') &&
+        !path.endsWith('.mp4')) {
       return Image.file(File(path), fit: BoxFit.cover);
     }
     return const ColoredBox(

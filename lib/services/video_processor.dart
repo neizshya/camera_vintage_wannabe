@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -29,7 +31,8 @@ class VideoProcessor {
   }) async {
     final tempDir = await getTemporaryDirectory();
     final timestamp = recordedAt.millisecondsSinceEpoch;
-    final outputPath = '${tempDir.path}/vintage_video_$timestamp.mov';
+    final ext = Platform.isIOS ? 'mov' : 'mp4';
+    final outputPath = '${tempDir.path}/vintage_video_$timestamp.$ext';
 
     final yy = (recordedAt.year % 100).toString().padLeft(2, '0');
     final mm = recordedAt.month.toString().padLeft(2, '0');
