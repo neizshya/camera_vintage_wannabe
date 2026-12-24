@@ -41,6 +41,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   bool _isSelectionMode = false;
   final Set<String> _selectedIds = <String>{};
 
+  final Map<String, Future<File?>> _originFileCache = {};
   final Map<String, Future<Uint8List?>> _fullResCache = {};
   final Map<String, Future<Uint8List?>> _thumbCache = {};
 
@@ -94,12 +95,16 @@ class _PreviewScreenState extends State<PreviewScreen> {
     super.dispose();
   }
 
+  Future<File?> _loadOriginFile(AssetEntity asset) {
+    return _originFileCache.putIfAbsent(asset.id, () => asset.file);
+  }
+
   Future<Uint8List?> _loadFullImage(AssetEntity asset) {
     return _fullResCache.putIfAbsent(
       asset.id,
       () => asset.thumbnailDataWithSize(
-        const ThumbnailSize(2048, 2048),
-        quality: 95,
+        const ThumbnailSize(2880, 2880),
+        quality: 98,
       ),
     );
   }
@@ -188,6 +193,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       if (deletedIds.isNotEmpty) {
         final deletedSet = deletedIds.toSet();
         for (final id in deletedIds) {
+          _originFileCache.remove(id);
           _fullResCache.remove(id);
           _thumbCache.remove(id);
         }
@@ -238,6 +244,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
         final deleted = await deleteFn(target.id);
         if (!mounted) return;
         if (deleted) {
+          _originFileCache.remove(target.id);
           _fullResCache.remove(target.id);
           _thumbCache.remove(target.id);
           final assetIdx = _prependFallback ? _currentIndex - 1 : _currentIndex;
@@ -693,47 +700,75 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   Widget _buildImageAssetPage(AssetEntity asset) {
-    return FutureBuilder<Uint8List?>(
+    return FutureBuilder<File?>(
       key: ValueKey('image_asset_${asset.id}'),
-      future: _loadFullImage(asset),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting &&
-            !snapshot.hasData) {
-          return const Center(
-            child: CircularProgressIndicator(
-              color: Color(0xFFE09F3E),
-              strokeWidth: 2,
-            ),
-          );
-        }
-
-        final bytes = snapshot.data;
-        if (bytes == null) {
-          return const Center(
-            child: Icon(
-              Icons.broken_image_outlined,
-              color: Colors.white38,
-              size: 48,
-            ),
-          );
-        }
-
-        return Padding(
-          padding: const EdgeInsets.all(12),
-          child: InteractiveViewer(
-            minScale: 1.0,
-            maxScale: 4.0,
-            child: Center(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Image.memory(
-                  bytes,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
+      future: _loadOriginFile(asset),
+      builder: (context, fileSnap) {
+        final file = fileSnap.data;
+        if (file != null && file.existsSync()) {
+          return Padding(
+            padding: const EdgeInsets.all(12),
+            child: InteractiveViewer(
+              minScale: 1.0,
+              maxScale: 4.0,
+              child: Center(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: Image.file(
+                    file,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high,
+                    gaplessPlayback: true,
+                  ),
                 ),
               ),
             ),
-          ),
+          );
+        }
+
+        return FutureBuilder<Uint8List?>(
+          future: _loadFullImage(asset),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData) {
+              return const Center(
+                child: CircularProgressIndicator(
+                  color: Color(0xFFE09F3E),
+                  strokeWidth: 2,
+                ),
+              );
+            }
+
+            final bytes = snapshot.data;
+            if (bytes == null) {
+              return const Center(
+                child: Icon(
+                  Icons.broken_image_outlined,
+                  color: Colors.white38,
+                  size: 48,
+                ),
+              );
+            }
+
+            return Padding(
+              padding: const EdgeInsets.all(12),
+              child: InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 4.0,
+                child: Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.memory(
+                      bytes,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.high,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -750,7 +785,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: file.existsSync()
-                ? Image.file(file, fit: BoxFit.contain)
+                ? Image.file(
+                    file,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high,
+                  )
                 : const Icon(
                     Icons.broken_image_outlined,
                     color: Colors.white38,

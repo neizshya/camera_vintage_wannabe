@@ -58,9 +58,36 @@ void main() {
     videoProcessor = _MockVideoProcessor();
 
     when(() => cameraService.isInitialized).thenReturn(true);
+    when(() => cameraService.minExposureOffset).thenReturn(-2.0);
+    when(() => cameraService.maxExposureOffset).thenReturn(2.0);
     when(() => cameraService.dispose()).thenAnswer((_) async {});
     when(() => cameraService.setZoomLevel(any())).thenAnswer((_) async {});
     when(() => cameraService.setFlashMode(any())).thenAnswer((_) async {});
+    when(() => cameraService.setExposureOffset(any()))
+        .thenAnswer((inv) async => inv.positionalArguments.first as double);
+    when(() => cameraService.setExposureLocked(any())).thenAnswer((_) async {});
+    when(() => cameraService.setFocusLocked(any())).thenAnswer((_) async {});
+    when(() => cameraService.getManualCapabilities())
+        .thenAnswer((_) async => const ManualCameraCapabilities(
+              supportsManualFocus: true,
+              supportsManualExposure: true,
+              minIso: 50,
+              maxIso: 3200,
+              minShutterSec: 1 / 4000,
+              maxShutterSec: 1.0,
+              currentIso: 200,
+              currentShutterSec: 1 / 125,
+              currentLensPosition: 0.5,
+            ));
+    when(() => cameraService.setManualFocus(any())).thenAnswer((_) async => true);
+    when(() => cameraService.resetAutoFocus()).thenAnswer((_) async {});
+    when(
+      () => cameraService.setManualExposure(
+        iso: any(named: 'iso'),
+        durationSec: any(named: 'durationSec'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(() => cameraService.resetAutoExposure()).thenAnswer((_) async {});
     when(
       () => cameraService.initialize(
         direction: any(named: 'direction'),
@@ -667,6 +694,146 @@ void main() {
           bloc.state.availableFilms.take(2).toList(),
           VintagePresets.super8CineFilms,
         );
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'PRO mode controls hardware EV and AE/AF lock for photo & video and resets cleanly on exit',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(status: CameraStatus.ready),
+      act: (bloc) {
+        bloc
+          ..add(const ProModeToggled())
+          ..add(const ExposureOffsetChanged(1.2))
+          ..add(const AeLockToggled())
+          ..add(const AfLockToggled())
+          ..add(const ProModeToggled());
+      },
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          exposureOffset: 1.2,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          exposureOffset: 1.2,
+          isAeLocked: true,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          exposureOffset: 1.2,
+          isAeLocked: true,
+          isAfLocked: true,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: false,
+          exposureOffset: 0.0,
+          isAeLocked: false,
+          isAfLocked: false,
+        ),
+      ],
+      verify: (_) {
+        verify(() => cameraService.setExposureOffset(1.2)).called(1);
+        verify(() => cameraService.setExposureLocked(true)).called(1);
+        verify(() => cameraService.setFocusLocked(true)).called(1);
+        verify(() => cameraService.setExposureLocked(false)).called(1);
+        verify(() => cameraService.setFocusLocked(false)).called(1);
+        verify(() => cameraService.setExposureOffset(0.0)).called(1);
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'PRO mode controls manual focus (MF), ISO, and shutter speed and resets cleanly',
+      build: buildBloc,
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        isProMode: true,
+      ),
+      act: (bloc) {
+        bloc
+          ..add(const ManualFocusChanged(0.96))
+          ..add(const ManualIsoChanged(400))
+          ..add(const ManualShutterChanged(1 / 60))
+          ..add(const ManualFocusReset())
+          ..add(const ManualExposureReset());
+      },
+      expect: () => [
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          isManualFocus: true,
+          isAfLocked: true,
+          manualFocusPosition: 0.96,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          isManualFocus: true,
+          isAfLocked: true,
+          manualFocusPosition: 0.96,
+          isManualExposure: true,
+          isAeLocked: true,
+          manualIso: 400,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          isManualFocus: true,
+          isAfLocked: true,
+          manualFocusPosition: 0.96,
+          isManualExposure: true,
+          isAeLocked: true,
+          manualIso: 400,
+          manualShutterSec: 1 / 60,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          isManualFocus: false,
+          isAfLocked: false,
+          manualFocusPosition: 0.96,
+          isManualExposure: true,
+          isAeLocked: true,
+          manualIso: 400,
+          manualShutterSec: 1 / 60,
+        ),
+        CameraState.initial().copyWith(
+          status: CameraStatus.ready,
+          isProMode: true,
+          isManualFocus: false,
+          isAfLocked: false,
+          manualFocusPosition: 0.96,
+          isManualExposure: false,
+          isAeLocked: false,
+          exposureOffset: 0.0,
+          manualIso: 400,
+          manualShutterSec: 1 / 60,
+        ),
+      ],
+      verify: (_) {
+        verify(() => cameraService.setManualFocus(0.96)).called(1);
+        verify(
+          () => cameraService.setManualExposure(
+            iso: 400,
+            durationSec: 1 / 125,
+          ),
+        ).called(1);
+        verify(
+          () => cameraService.setManualExposure(
+            iso: 400,
+            durationSec: 1 / 60,
+          ),
+        ).called(1);
+        verify(() => cameraService.resetAutoFocus()).called(1);
+        verify(() => cameraService.resetAutoExposure()).called(1);
       },
     );
   });

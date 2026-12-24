@@ -33,6 +33,23 @@ class CameraState extends Equatable {
     required this.selectedFilm,
     this.isDateStampEnabled = false,
     this.flashMode = FlashMode.off,
+    this.isProMode = false,
+    this.exposureOffset = 0.0,
+    this.minExposureOffset = -2.0,
+    this.maxExposureOffset = 2.0,
+    this.isAeLocked = false,
+    this.isAfLocked = false,
+    this.supportsManualFocus = true,
+    this.supportsManualExposure = true,
+    this.isManualFocus = false,
+    this.manualFocusPosition = 0.5,
+    this.isManualExposure = false,
+    this.manualIso = 200.0,
+    this.manualShutterSec = 1.0 / 125.0,
+    this.minIso = 50.0,
+    this.maxIso = 3200.0,
+    this.minShutterSec = 1.0 / 4000.0,
+    this.maxShutterSec = 1.0,
     this.lastCapturedPhoto,
     this.galleryAssets = const <AssetEntity>[],
     this.shotCount = 0,
@@ -64,6 +81,23 @@ class CameraState extends Equatable {
   final FilmStock selectedFilm;
   final bool isDateStampEnabled;
   final FlashMode flashMode;
+  final bool isProMode;
+  final double exposureOffset;
+  final double minExposureOffset;
+  final double maxExposureOffset;
+  final bool isAeLocked;
+  final bool isAfLocked;
+  final bool supportsManualFocus;
+  final bool supportsManualExposure;
+  final bool isManualFocus;
+  final double manualFocusPosition;
+  final bool isManualExposure;
+  final double manualIso;
+  final double manualShutterSec;
+  final double minIso;
+  final double maxIso;
+  final double minShutterSec;
+  final double maxShutterSec;
   final CapturedPhoto? lastCapturedPhoto;
   final List<AssetEntity> galleryAssets;
   final int shotCount;
@@ -211,6 +245,23 @@ class CameraState extends Equatable {
     FilmStock? selectedFilm,
     bool? isDateStampEnabled,
     FlashMode? flashMode,
+    bool? isProMode,
+    double? exposureOffset,
+    double? minExposureOffset,
+    double? maxExposureOffset,
+    bool? isAeLocked,
+    bool? isAfLocked,
+    bool? supportsManualFocus,
+    bool? supportsManualExposure,
+    bool? isManualFocus,
+    double? manualFocusPosition,
+    bool? isManualExposure,
+    double? manualIso,
+    double? manualShutterSec,
+    double? minIso,
+    double? maxIso,
+    double? minShutterSec,
+    double? maxShutterSec,
     CapturedPhoto? lastCapturedPhoto,
     List<AssetEntity>? galleryAssets,
     int? shotCount,
@@ -229,6 +280,24 @@ class CameraState extends Equatable {
       selectedFilm: selectedFilm ?? this.selectedFilm,
       isDateStampEnabled: isDateStampEnabled ?? this.isDateStampEnabled,
       flashMode: flashMode ?? this.flashMode,
+      isProMode: isProMode ?? this.isProMode,
+      exposureOffset: exposureOffset ?? this.exposureOffset,
+      minExposureOffset: minExposureOffset ?? this.minExposureOffset,
+      maxExposureOffset: maxExposureOffset ?? this.maxExposureOffset,
+      isAeLocked: isAeLocked ?? this.isAeLocked,
+      isAfLocked: isAfLocked ?? this.isAfLocked,
+      supportsManualFocus: supportsManualFocus ?? this.supportsManualFocus,
+      supportsManualExposure:
+          supportsManualExposure ?? this.supportsManualExposure,
+      isManualFocus: isManualFocus ?? this.isManualFocus,
+      manualFocusPosition: manualFocusPosition ?? this.manualFocusPosition,
+      isManualExposure: isManualExposure ?? this.isManualExposure,
+      manualIso: manualIso ?? this.manualIso,
+      manualShutterSec: manualShutterSec ?? this.manualShutterSec,
+      minIso: minIso ?? this.minIso,
+      maxIso: maxIso ?? this.maxIso,
+      minShutterSec: minShutterSec ?? this.minShutterSec,
+      maxShutterSec: maxShutterSec ?? this.maxShutterSec,
       lastCapturedPhoto: lastCapturedPhoto ?? this.lastCapturedPhoto,
       galleryAssets: galleryAssets ?? this.galleryAssets,
       shotCount: shotCount ?? this.shotCount,
@@ -250,6 +319,23 @@ class CameraState extends Equatable {
         selectedFilm,
         isDateStampEnabled,
         flashMode,
+        isProMode,
+        exposureOffset,
+        minExposureOffset,
+        maxExposureOffset,
+        isAeLocked,
+        isAfLocked,
+        supportsManualFocus,
+        supportsManualExposure,
+        isManualFocus,
+        manualFocusPosition,
+        isManualExposure,
+        manualIso,
+        manualShutterSec,
+        minIso,
+        maxIso,
+        minShutterSec,
+        maxShutterSec,
         lastCapturedPhoto,
         galleryAssets,
         shotCount,

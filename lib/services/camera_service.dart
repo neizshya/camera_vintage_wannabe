@@ -1,7 +1,32 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
+
+/// Hardware ranges and current live readings for manual Focus & Exposure.
+class ManualCameraCapabilities {
+  const ManualCameraCapabilities({
+    this.supportsManualFocus = false,
+    this.supportsManualExposure = false,
+    this.minIso = 50.0,
+    this.maxIso = 3200.0,
+    this.minShutterSec = 1.0 / 4000.0,
+    this.maxShutterSec = 1.0,
+    this.currentIso = 200.0,
+    this.currentShutterSec = 1.0 / 125.0,
+    this.currentLensPosition = 0.5,
+  });
+
+  final bool supportsManualFocus;
+  final bool supportsManualExposure;
+  final double minIso;
+  final double maxIso;
+  final double minShutterSec;
+  final double maxShutterSec;
+  final double currentIso;
+  final double currentShutterSec;
+  final double currentLensPosition;
+}
 
 /// Thrown when no hardware camera is available (e.g., iOS Simulator).
 class CameraUnavailableException implements Exception {
@@ -16,16 +41,28 @@ class CameraUnavailableException implements Exception {
 /// Manages the iOS camera lifecycle, lens switching, zoom, flash, photo capture,
 /// and 1080p/4K video recording with selectable FPS.
 class CameraService {
+  static const MethodChannel _manualChannel = MethodChannel(
+    'com.neizshya.vintagecamera/metadata',
+  );
+
   CameraController? _controller;
   List<CameraDescription> _cameras = const <CameraDescription>[];
   CameraLensDirection _currentDirection = CameraLensDirection.back;
+  String _activeCameraId = '';
   double _minZoom = 1.0;
   double _maxZoom = 1.0;
+  double _minExposureOffset = -2.0;
+  double _maxExposureOffset = 2.0;
+  double _exposureOffsetStepSize = 0.1;
 
   CameraController? get controller => _controller;
   CameraLensDirection get currentDirection => _currentDirection;
+  String get activeCameraId => _activeCameraId;
   bool get isInitialized => _controller?.value.isInitialized ?? false;
   bool get isRecordingVideo => _controller?.value.isRecordingVideo ?? false;
+  double get minExposureOffset => _minExposureOffset;
+  double get maxExposureOffset => _maxExposureOffset;
+  double get exposureOffsetStepSize => _exposureOffsetStepSize;
 
   Future<void> initialize({
     CameraLensDirection? direction,
@@ -48,6 +85,7 @@ class CameraService {
       orElse: () => _cameras.first,
     );
     _currentDirection = selected.lensDirection;
+    _activeCameraId = selected.name;
 
     final previous = _controller;
     _controller = null;
@@ -99,6 +137,24 @@ class CameraService {
     _minZoom = await nextController.getMinZoomLevel();
     _maxZoom = await nextController.getMaxZoomLevel();
 
+    try {
+      final hwMin = await nextController.getMinExposureOffset();
+      final hwMax = await nextController.getMaxExposureOffset();
+      final hwStep = await nextController.getExposureOffsetStepSize();
+      if (hwMax > hwMin) {
+        _minExposureOffset = hwMin.clamp(-3.0, -0.5);
+        _maxExposureOffset = hwMax.clamp(0.5, 3.0);
+      } else {
+        _minExposureOffset = -2.0;
+        _maxExposureOffset = 2.0;
+      }
+      _exposureOffsetStepSize = hwStep > 0 ? hwStep : 0.1;
+    } catch (_) {
+      _minExposureOffset = -2.0;
+      _maxExposureOffset = 2.0;
+      _exposureOffsetStepSize = 0.1;
+    }
+
     await setFlashMode(initialFlashMode);
     await setZoomLevel(initialZoom);
   }
@@ -144,7 +200,154 @@ class CameraService {
     }
   }
 
-  Future<void> setFocusAndExposurePoint(Offset normalizedPoint) async {
+  Future<double> setExposureOffset(double offset) async {
+    final active = _controller;
+    final clamped =
+        offset.clamp(_minExposureOffset, _maxExposureOffset).toDouble();
+    if (active == null || !active.value.isInitialized) return clamped;
+    try {
+      return await active.setExposureOffset(clamped);
+    } on CameraException {
+      return clamped;
+    }
+  }
+
+  Future<void> setExposureLocked(bool locked) async {
+    final active = _controller;
+    if (active == null || !active.value.isInitialized) return;
+    try {
+      await active.setExposureMode(
+        locked ? ExposureMode.locked : ExposureMode.auto,
+      );
+    } on CameraException {
+      // Ignore on lenses that do not support exposure lock.
+    }
+  }
+
+  Future<void> setFocusLocked(bool locked) async {
+    final active = _controller;
+    if (active == null || !active.value.isInitialized) return;
+    try {
+      await active.setFocusMode(
+        locked ? FocusMode.locked : FocusMode.auto,
+      );
+    } on CameraException {
+      // Ignore on fixed-focus lenses.
+    }
+  }
+
+  Future<ManualCameraCapabilities> getManualCapabilities() async {
+    if (_activeCameraId.isEmpty) return const ManualCameraCapabilities();
+    try {
+      final result = await _manualChannel.invokeMapMethod<String, dynamic>(
+        'getManualCapabilities',
+        <String, Object>{'cameraId': _activeCameraId},
+      );
+      if (result == null) return const ManualCameraCapabilities();
+      final minIso = (result['minIso'] as num?)?.toDouble() ?? 50.0;
+      final maxIso = (result['maxIso'] as num?)?.toDouble() ?? 3200.0;
+      final minDur =
+          (result['minExposureDurationSec'] as num?)?.toDouble() ?? (1.0 / 4000.0);
+      final maxDur =
+          (result['maxExposureDurationSec'] as num?)?.toDouble() ?? 1.0;
+      return ManualCameraCapabilities(
+        supportsManualFocus: (result['supportsManualFocus'] as bool?) ?? false,
+        supportsManualExposure:
+            (result['supportsManualExposure'] as bool?) ?? false,
+        minIso: minIso,
+        maxIso: maxIso > minIso ? maxIso : minIso + 100.0,
+        minShutterSec: minDur,
+        maxShutterSec: maxDur > minDur ? maxDur : 1.0,
+        currentIso: ((result['currentIso'] as num?)?.toDouble() ?? 200.0)
+            .clamp(minIso, maxIso > minIso ? maxIso : minIso + 100.0),
+        currentShutterSec:
+            ((result['currentExposureDurationSec'] as num?)?.toDouble() ??
+                    (1.0 / 125.0))
+                .clamp(minDur, maxDur > minDur ? maxDur : 1.0),
+        currentLensPosition:
+            ((result['currentLensPosition'] as num?)?.toDouble() ?? 0.5)
+                .clamp(0.0, 1.0),
+      );
+    } on MissingPluginException {
+      return const ManualCameraCapabilities();
+    } on PlatformException {
+      return const ManualCameraCapabilities();
+    }
+  }
+
+  Future<bool> setManualFocus(double position) async {
+    if (_activeCameraId.isEmpty) return false;
+    try {
+      final ok = await _manualChannel.invokeMethod<bool>(
+        'setManualFocus',
+        <String, Object>{
+          'cameraId': _activeCameraId,
+          'position': position.clamp(0.0, 1.0),
+        },
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<void> resetAutoFocus() async {
+    if (_activeCameraId.isEmpty) return;
+    try {
+      await _manualChannel.invokeMethod<bool>(
+        'resetAutoFocus',
+        <String, Object>{'cameraId': _activeCameraId},
+      );
+    } on MissingPluginException {
+      // No-op in tests.
+    } on PlatformException {
+      // Ignore native reset failure.
+    }
+  }
+
+  Future<bool> setManualExposure({
+    required double iso,
+    required double durationSec,
+  }) async {
+    if (_activeCameraId.isEmpty) return false;
+    try {
+      final ok = await _manualChannel.invokeMethod<bool>(
+        'setManualExposure',
+        <String, Object>{
+          'cameraId': _activeCameraId,
+          'iso': iso,
+          'durationSec': durationSec,
+        },
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<void> resetAutoExposure() async {
+    if (_activeCameraId.isEmpty) return;
+    try {
+      await _manualChannel.invokeMethod<bool>(
+        'resetAutoExposure',
+        <String, Object>{'cameraId': _activeCameraId},
+      );
+    } on MissingPluginException {
+      // No-op in tests.
+    } on PlatformException {
+      // Ignore native reset failure.
+    }
+  }
+
+  Future<void> setFocusAndExposurePoint(
+    Offset normalizedPoint, {
+    bool focusLocked = false,
+    bool exposureLocked = false,
+  }) async {
     final active = _controller;
     if (active == null || !active.value.isInitialized) return;
     final clamped = Offset(
@@ -152,8 +355,12 @@ class CameraService {
       normalizedPoint.dy.clamp(0.0, 1.0),
     );
     try {
-      await active.setFocusPoint(clamped);
-      await active.setExposurePoint(clamped);
+      if (!focusLocked) {
+        await active.setFocusPoint(clamped);
+      }
+      if (!exposureLocked) {
+        await active.setExposurePoint(clamped);
+      }
     } on CameraException {
       // Some lenses do not support tap focus.
     }

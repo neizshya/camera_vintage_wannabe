@@ -100,6 +100,40 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         result: result
       )
 
+    case "getManualCapabilities":
+      let args = call.arguments as? [String: Any]
+      let cameraId = args?["cameraId"] as? String ?? ""
+      result(getManualCapabilities(cameraId: cameraId))
+
+    case "setManualFocus":
+      guard let args = call.arguments as? [String: Any],
+            let cameraId = args["cameraId"] as? String,
+            let position = args["position"] as? Double else {
+        result(false)
+        return
+      }
+      result(setManualFocus(cameraId: cameraId, position: position))
+
+    case "resetAutoFocus":
+      let args = call.arguments as? [String: Any]
+      let cameraId = args?["cameraId"] as? String ?? ""
+      result(resetAutoFocus(cameraId: cameraId))
+
+    case "setManualExposure":
+      guard let args = call.arguments as? [String: Any],
+            let cameraId = args["cameraId"] as? String,
+            let iso = args["iso"] as? Double,
+            let durationSec = args["durationSec"] as? Double else {
+        result(false)
+        return
+      }
+      result(setManualExposure(cameraId: cameraId, iso: iso, durationSec: durationSec))
+
+    case "resetAutoExposure":
+      let args = call.arguments as? [String: Any]
+      let cameraId = args?["cameraId"] as? String ?? ""
+      result(resetAutoExposure(cameraId: cameraId))
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -130,6 +164,119 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     if let recent = locations.last {
       latestLocation = recent
+    }
+  }
+
+  // MARK: - Pro Mode Native Manual Focus (MF) & Exposure (ISO / Shutter Speed)
+
+  private func resolveCaptureDevice(cameraId: String) -> AVCaptureDevice? {
+    if !cameraId.isEmpty, let device = AVCaptureDevice(uniqueID: cameraId) {
+      return device
+    }
+    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+      ?? AVCaptureDevice.default(for: .video)
+  }
+
+  private func getManualCapabilities(cameraId: String) -> [String: Any] {
+    guard let device = resolveCaptureDevice(cameraId: cameraId) else {
+      return [
+        "supportsManualFocus": false,
+        "supportsManualExposure": false,
+      ]
+    }
+
+    let format = device.activeFormat
+    let minIso = Double(format.minISO)
+    let maxIso = Double(format.maxISO)
+    let hwMinDur = CMTimeGetSeconds(format.minExposureDuration)
+    let hwMaxDur = CMTimeGetSeconds(format.maxExposureDuration)
+    let safeMinDur = (hwMinDur.isFinite && hwMinDur > 0) ? max(1.0 / 8000.0, hwMinDur) : (1.0 / 4000.0)
+    let safeMaxDur = (hwMaxDur.isFinite && hwMaxDur > safeMinDur) ? min(1.0, hwMaxDur) : 1.0
+
+    let curIso = Double(device.iso)
+    let curDur = CMTimeGetSeconds(device.exposureDuration)
+    let curLens = Double(device.lensPosition)
+
+    return [
+      "supportsManualFocus": device.isLockingFocusWithCustomLensPositionSupported,
+      "supportsManualExposure": device.isExposureModeSupported(.custom),
+      "minIso": minIso.isFinite ? minIso : 50.0,
+      "maxIso": (maxIso.isFinite && maxIso > minIso) ? maxIso : 3200.0,
+      "minExposureDurationSec": safeMinDur,
+      "maxExposureDurationSec": safeMaxDur,
+      "currentIso": curIso.isFinite ? max(minIso, min(maxIso, curIso)) : 100.0,
+      "currentExposureDurationSec": curDur.isFinite ? max(safeMinDur, min(safeMaxDur, curDur)) : (1.0 / 125.0),
+      "currentLensPosition": curLens.isFinite ? max(0.0, min(1.0, curLens)) : 0.5,
+    ]
+  }
+
+  private func setManualFocus(cameraId: String, position: Double) -> Bool {
+    guard let device = resolveCaptureDevice(cameraId: cameraId),
+          device.isLockingFocusWithCustomLensPositionSupported else {
+      return false
+    }
+    let clamped = Float(max(0.0, min(1.0, position)))
+    do {
+      try device.lockForConfiguration()
+      device.setFocusModeLocked(lensPosition: clamped, completionHandler: nil)
+      device.unlockForConfiguration()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func resetAutoFocus(cameraId: String) -> Bool {
+    guard let device = resolveCaptureDevice(cameraId: cameraId),
+          device.isFocusModeSupported(.continuousAutoFocus) else {
+      return false
+    }
+    do {
+      try device.lockForConfiguration()
+      device.focusMode = .continuousAutoFocus
+      device.unlockForConfiguration()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func setManualExposure(cameraId: String, iso: Double, durationSec: Double) -> Bool {
+    guard let device = resolveCaptureDevice(cameraId: cameraId),
+          device.isExposureModeSupported(.custom) else {
+      return false
+    }
+    let format = device.activeFormat
+    let clampedIso = Float(max(Double(format.minISO), min(Double(format.maxISO), iso)))
+    let hwMinDur = CMTimeGetSeconds(format.minExposureDuration)
+    let hwMaxDur = CMTimeGetSeconds(format.maxExposureDuration)
+    let minDur = (hwMinDur.isFinite && hwMinDur > 0) ? hwMinDur : (1.0 / 8000.0)
+    let maxDur = (hwMaxDur.isFinite && hwMaxDur > minDur) ? min(1.0, hwMaxDur) : 1.0
+    let clampedDur = max(minDur, min(maxDur, durationSec))
+    let time = CMTimeMakeWithSeconds(clampedDur, preferredTimescale: 1_000_000_000)
+
+    do {
+      try device.lockForConfiguration()
+      device.setExposureModeCustom(duration: time, iso: clampedIso, completionHandler: nil)
+      device.unlockForConfiguration()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func resetAutoExposure(cameraId: String) -> Bool {
+    guard let device = resolveCaptureDevice(cameraId: cameraId),
+          device.isExposureModeSupported(.continuousAutoExposure) else {
+      return false
+    }
+    do {
+      try device.lockForConfiguration()
+      device.exposureMode = .continuousAutoExposure
+      device.unlockForConfiguration()
+      return true
+    } catch {
+      return false
     }
   }
 

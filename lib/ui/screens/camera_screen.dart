@@ -12,6 +12,7 @@ import '../../bloc/camera_event.dart';
 import '../../bloc/camera_state.dart';
 import '../../models/video_settings.dart';
 import '../widgets/gear_selector_bar.dart';
+import '../widgets/pro_control_bar.dart';
 import '../widgets/viewfinder_overlay.dart';
 import 'preview_screen.dart';
 
@@ -162,6 +163,14 @@ class _CameraScreenState extends State<CameraScreen>
                             _dismissSavedBanner();
                             _openPreview(context, state);
                           },
+                          exposureOffset: state.exposureOffset,
+                          isAeLocked: state.isAeLocked,
+                          isAfLocked: state.isAfLocked,
+                          isManualExposure: state.isManualExposure,
+                          manualIso: state.manualIso,
+                          manualShutterSec: state.manualShutterSec,
+                          isManualFocus: state.isManualFocus,
+                          manualFocusPosition: state.manualFocusPosition,
                           onFocusTap: bloc.focusAt,
                           onRetryInit: () => bloc.add(const CameraInitialized()),
                           recordingStartedAt: state.recordingStartedAt,
@@ -242,62 +251,99 @@ class _CameraScreenState extends State<CameraScreen>
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Text(
-                        state.isVideoMode
-                            ? '${state.videoResolution.label} ${state.videoFps.label}FPS'
-                            : 'EXP $expCount',
-                        style: TextStyle(
-                          color: state.isVideoMode
-                              ? const Color(0xFFE09F3E)
-                              : const Color(0xFF84B86A),
-                          fontFamily: 'Courier',
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'ISO ${state.selectedFilm.iso}',
-                        style: const TextStyle(
-                          color: Color(0xFF84B86A),
-                          fontFamily: 'Courier',
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (!state.isVideoMode) ...[
-                        const SizedBox(width: 8),
-                        const Text(
-                          'HD',
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      children: [
+                        Text(
+                          state.isVideoMode
+                              ? '${state.videoResolution.label} ${state.videoFps.label}FPS'
+                              : 'EXP $expCount',
                           style: TextStyle(
-                            color: Color(0xFFE09F3E),
+                            color: state.isVideoMode
+                                ? const Color(0xFFE09F3E)
+                                : const Color(0xFF84B86A),
                             fontFamily: 'Courier',
                             fontSize: 9.5,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                      ],
-                      if (state.isDateStampEnabled) ...[
-                        const SizedBox(width: 8),
-                        const Text(
-                          'DATE ON',
-                          style: TextStyle(
-                            color: Color(0xFFFF8833),
+                        const SizedBox(width: 7),
+                        Text(
+                          'ISO ${state.selectedFilm.iso}',
+                          style: const TextStyle(
+                            color: Color(0xFF84B86A),
                             fontFamily: 'Courier',
                             fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
+                        if (state.isProMode) ...[
+                          const SizedBox(width: 7),
+                          Text(
+                            'PRO ${state.exposureOffset > 0 ? '+' : ''}${state.exposureOffset.toStringAsFixed(1)}',
+                            style: const TextStyle(
+                              color: Color(0xFFE09F3E),
+                              fontFamily: 'Courier',
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ] else if (!state.isVideoMode) ...[
+                          const SizedBox(width: 7),
+                          const Text(
+                            'HD',
+                            style: TextStyle(
+                              color: Color(0xFFE09F3E),
+                              fontFamily: 'Courier',
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                        if (state.isDateStampEnabled) ...[
+                          const SizedBox(width: 7),
+                          const Text(
+                            'DATE',
+                            style: TextStyle(
+                              color: Color(0xFFFF8833),
+                              fontFamily: 'Courier',
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          _MetallicSwitchButton(
+            key: const ValueKey('pro_mode_toggle_button'),
+            tooltip: 'Pro Mode (EV & AE/AF Lock)',
+            isActive: state.isProMode,
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              bloc.add(const ProModeToggled());
+            },
+            child: Text(
+              'PRO',
+              style: TextStyle(
+                fontFamily: 'Courier',
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.2,
+                color: state.isProMode
+                    ? const Color(0xFFE09F3E)
+                    : const Color(0xFF9E988E),
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
           _MetallicSwitchButton(
             tooltip: 'Quartz Date Stamp',
             isActive: state.isDateStampEnabled,
@@ -311,7 +357,7 @@ class _CameraScreenState extends State<CameraScreen>
               "'99",
               style: TextStyle(
                 fontFamily: 'Courier',
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w800,
                 color: state.isDateStampEnabled
                     ? const Color(0xFFFF8833)
@@ -319,7 +365,7 @@ class _CameraScreenState extends State<CameraScreen>
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 5),
           _MetallicSwitchButton(
             tooltip: state.isVideoMode ? 'Video Torch' : 'Flash Mode',
             isActive: state.flashMode != FlashMode.off,
@@ -337,13 +383,13 @@ class _CameraScreenState extends State<CameraScreen>
                       FlashMode.always => Icons.flash_on,
                       _ => Icons.flash_off,
                     },
-              size: 17,
+              size: 16,
               color: state.flashMode != FlashMode.off
                   ? const Color(0xFFE09F3E)
                   : const Color(0xFF9E988E),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 5),
           _MetallicSwitchButton(
             tooltip: 'Ganti Kamera',
             onPressed: state.canCapture && !state.isRecording
@@ -354,7 +400,7 @@ class _CameraScreenState extends State<CameraScreen>
                 : null,
             child: const Icon(
               Icons.cameraswitch_outlined,
-              size: 17,
+              size: 16,
               color: Color(0xFFCCC6BC),
             ),
           ),
@@ -406,7 +452,50 @@ class _CameraScreenState extends State<CameraScreen>
               bloc.add(FilmSelected(film));
             },
           ),
-          const SizedBox(height: 14),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: state.isProMode
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: ProControlBar(
+                      exposureOffset: state.exposureOffset,
+                      minExposureOffset: state.minExposureOffset,
+                      maxExposureOffset: state.maxExposureOffset,
+                      isAeLocked: state.isAeLocked,
+                      isAfLocked: state.isAfLocked,
+                      supportsManualFocus: state.supportsManualFocus,
+                      supportsManualExposure: state.supportsManualExposure,
+                      isManualFocus: state.isManualFocus,
+                      manualFocusPosition: state.manualFocusPosition,
+                      isManualExposure: state.isManualExposure,
+                      manualIso: state.manualIso,
+                      manualShutterSec: state.manualShutterSec,
+                      minIso: state.minIso,
+                      maxIso: state.maxIso,
+                      minShutterSec: state.minShutterSec,
+                      maxShutterSec: state.maxShutterSec,
+                      onExposureChanged: (ev) =>
+                          bloc.add(ExposureOffsetChanged(ev)),
+                      onExposureReset: () =>
+                          bloc.add(const ExposureOffsetChanged(0.0)),
+                      onAeLockToggled: () => bloc.add(const AeLockToggled()),
+                      onAfLockToggled: () => bloc.add(const AfLockToggled()),
+                      onManualFocusChanged: (pos) =>
+                          bloc.add(ManualFocusChanged(pos)),
+                      onManualFocusReset: () =>
+                          bloc.add(const ManualFocusReset()),
+                      onManualIsoChanged: (iso) =>
+                          bloc.add(ManualIsoChanged(iso)),
+                      onManualShutterChanged: (sec) =>
+                          bloc.add(ManualShutterChanged(sec)),
+                      onManualExposureReset: () =>
+                          bloc.add(const ManualExposureReset()),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 26),
             child: Row(
@@ -801,6 +890,7 @@ class _ModePill extends StatelessWidget {
 
 class _MetallicSwitchButton extends StatelessWidget {
   const _MetallicSwitchButton({
+    super.key,
     required this.tooltip,
     required this.child,
     this.onPressed,
@@ -821,8 +911,8 @@ class _MetallicSwitchButton extends StatelessWidget {
         child: Opacity(
           opacity: onPressed == null ? 0.45 : 1.0,
           child: Container(
-            width: 36,
-            height: 36,
+            width: 34,
+            height: 34,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,

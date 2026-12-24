@@ -20,6 +20,10 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.location.Location
 import android.location.LocationManager
 import android.media.MediaMetadataRetriever
@@ -27,6 +31,11 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
@@ -69,6 +78,11 @@ class MainActivity : FlutterActivity() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var manualAfActive = false
+    private var manualFocusDiopters = 0.0f
+    private var manualAeActive = false
+    private var manualIso = 100
+    private var manualExposureNs = 8_000_000L
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -166,6 +180,34 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }.start()
+            }
+            "getManualCapabilities" -> {
+                val args = call.arguments as? Map<*, *>
+                val cameraId = (args?.get("cameraId") as? String) ?: ""
+                result.success(getManualCapabilities(cameraId))
+            }
+            "setManualFocus" -> {
+                val args = call.arguments as? Map<*, *>
+                val cameraId = (args?.get("cameraId") as? String) ?: ""
+                val position = (args?.get("position") as? Number)?.toDouble() ?: 0.5
+                result.success(setManualFocus(cameraId, position))
+            }
+            "resetAutoFocus" -> {
+                val args = call.arguments as? Map<*, *>
+                val cameraId = (args?.get("cameraId") as? String) ?: ""
+                result.success(resetAutoFocus(cameraId))
+            }
+            "setManualExposure" -> {
+                val args = call.arguments as? Map<*, *>
+                val cameraId = (args?.get("cameraId") as? String) ?: ""
+                val iso = (args?.get("iso") as? Number)?.toDouble() ?: 100.0
+                val durationSec = (args?.get("durationSec") as? Number)?.toDouble() ?: (1.0 / 125.0)
+                result.success(setManualExposure(cameraId, iso, durationSec))
+            }
+            "resetAutoExposure" -> {
+                val args = call.arguments as? Map<*, *>
+                val cameraId = (args?.get("cameraId") as? String) ?: ""
+                result.success(resetAutoExposure(cameraId))
             }
             else -> result.notImplemented()
         }
@@ -291,6 +333,204 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // MARK: - Pro Mode Native Manual Focus (MF) & Exposure (ISO / Shutter Speed) via CameraX Camera2 Interop
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun findActiveCameraXCamera(targetCameraId: String): Camera? {
+        return try {
+            val engine = flutterEngine ?: return null
+            val pluginClass = Class.forName("io.flutter.plugins.camerax.CameraAndroidCameraxPlugin")
+            @Suppress("UNCHECKED_CAST")
+            val plugin = engine.plugins.get(
+                pluginClass as Class<out io.flutter.embedding.engine.plugins.FlutterPlugin>
+            ) ?: return null
+
+            val registrarField = pluginClass.getDeclaredField("proxyApiRegistrar")
+            registrarField.isAccessible = true
+            val registrar = registrarField.get(plugin) ?: return null
+
+            val getImMethod = registrar.javaClass.getMethod("getInstanceManager")
+            val instanceManager = getImMethod.invoke(registrar) ?: return null
+
+            val strongField = instanceManager.javaClass.getDeclaredField("strongInstances")
+            strongField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val strongMap = strongField.get(instanceManager) as? Map<Long, Any> ?: return null
+
+            var matched: Camera? = null
+            var matchedId = Long.MIN_VALUE
+            var latest: Camera? = null
+            var latestId = Long.MIN_VALUE
+
+            for ((id, obj) in strongMap) {
+                if (obj is Camera) {
+                    if (id > latestId) {
+                        latestId = id
+                        latest = obj
+                    }
+                    if (targetCameraId.isNotEmpty()) {
+                        try {
+                            val cam2Info = Camera2CameraInfo.from(obj.cameraInfo)
+                            if (cam2Info.cameraId == targetCameraId && id > matchedId) {
+                                matchedId = id
+                                matched = obj
+                            }
+                        } catch (_: Exception) {
+                            // Ignore non-Camera2 CameraInfo instances.
+                        }
+                    }
+                }
+            }
+            matched ?: latest
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getCameraCharacteristics(cameraId: String): Pair<String, CameraCharacteristics>? {
+        return try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+            val resolvedId = if (cameraId.isNotEmpty() && cm.cameraIdList.contains(cameraId)) {
+                cameraId
+            } else {
+                cm.cameraIdList.firstOrNull { id ->
+                    val chars = cm.getCameraCharacteristics(id)
+                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                } ?: cm.cameraIdList.firstOrNull() ?: return null
+            }
+            Pair(resolvedId, cm.getCameraCharacteristics(resolvedId))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getManualCapabilities(cameraId: String): Map<String, Any> {
+        val pair = getCameraCharacteristics(cameraId)
+            ?: return mapOf(
+                "supportsManualFocus" to false,
+                "supportsManualExposure" to false
+            )
+        val chars = pair.second
+        val capabilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
+        val hasManualSensor = capabilities.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+
+        val minFocusDist = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        val supportsMf = minFocusDist > 0f
+
+        val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val supportsAe = hasManualSensor && isoRange != null && expRange != null
+
+        val minIso = (isoRange?.lower ?: 100).toDouble()
+        val maxIso = (isoRange?.upper ?: 3200).toDouble()
+        val minDurSec = ((expRange?.lower ?: 100_000L).toDouble() / 1_000_000_000.0).coerceAtLeast(1.0 / 8000.0)
+        val maxDurSec = ((expRange?.upper ?: 1_000_000_000L).toDouble() / 1_000_000_000.0)
+            .coerceIn(minDurSec, 1.0)
+
+        return mapOf(
+            "supportsManualFocus" to supportsMf,
+            "supportsManualExposure" to supportsAe,
+            "minIso" to minIso,
+            "maxIso" to maxIso,
+            "minExposureDurationSec" to minDurSec,
+            "maxExposureDurationSec" to maxDurSec,
+            "currentIso" to if (manualAeActive) manualIso.toDouble() else (200.0.coerceIn(minIso, maxIso)),
+            "currentExposureDurationSec" to if (manualAeActive) {
+                (manualExposureNs.toDouble() / 1_000_000_000.0).coerceIn(minDurSec, maxDurSec)
+            } else {
+                (1.0 / 125.0).coerceIn(minDurSec, maxDurSec)
+            },
+            "currentLensPosition" to if (manualAfActive && minFocusDist > 0f) {
+                (1.0f - (manualFocusDiopters / minFocusDist)).coerceIn(0f, 1f).toDouble()
+            } else {
+                0.5
+            }
+        )
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyCombinedManualOptions(cameraId: String): Boolean {
+        val camera = findActiveCameraXCamera(cameraId) ?: return false
+        return try {
+            val c2Control = Camera2CameraControl.from(camera.cameraControl)
+            val builder = CaptureRequestOptions.Builder()
+
+            if (manualAfActive) {
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_OFF
+                )
+                builder.setCaptureRequestOption(
+                    CaptureRequest.LENS_FOCUS_DISTANCE,
+                    manualFocusDiopters
+                )
+            }
+            if (manualAeActive) {
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.CONTROL_AE_MODE_OFF
+                )
+                builder.setCaptureRequestOption(
+                    CaptureRequest.SENSOR_SENSITIVITY,
+                    manualIso
+                )
+                builder.setCaptureRequestOption(
+                    CaptureRequest.SENSOR_EXPOSURE_TIME,
+                    manualExposureNs
+                )
+            }
+
+            if (!manualAfActive && !manualAeActive) {
+                c2Control.clearCaptureRequestOptions()
+            } else {
+                c2Control.setCaptureRequestOptions(builder.build())
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun setManualFocus(cameraId: String, position: Double): Boolean {
+        val pair = getCameraCharacteristics(cameraId) ?: return false
+        val minFocusDist = pair.second.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        if (minFocusDist <= 0f) return false
+
+        val clampedPos = position.coerceIn(0.0, 1.0).toFloat()
+        // Android diopters: 0.0f = infinity, minFocusDist = closest macro (inverted vs iOS).
+        manualAfActive = true
+        manualFocusDiopters = (1.0f - clampedPos) * minFocusDist
+        return applyCombinedManualOptions(pair.first)
+    }
+
+    private fun resetAutoFocus(cameraId: String): Boolean {
+        manualAfActive = false
+        manualFocusDiopters = 0.0f
+        return applyCombinedManualOptions(cameraId)
+    }
+
+    private fun setManualExposure(cameraId: String, iso: Double, durationSec: Double): Boolean {
+        val pair = getCameraCharacteristics(cameraId) ?: return false
+        val chars = pair.second
+        val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: return false
+        val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: return false
+
+        val clampedIso = iso.roundToInt().coerceIn(isoRange.lower, isoRange.upper)
+        val rawNs = (durationSec * 1_000_000_000.0).toLong()
+        val maxNs = min(expRange.upper, 1_000_000_000L)
+        val clampedNs = rawNs.coerceIn(expRange.lower, maxNs)
+
+        manualAeActive = true
+        manualIso = clampedIso
+        manualExposureNs = clampedNs
+        return applyCombinedManualOptions(pair.first)
+    }
+
+    private fun resetAutoExposure(cameraId: String): Boolean {
+        manualAeActive = false
+        return applyCombinedManualOptions(cameraId)
+    }
+
     // MARK: - Fast Native Hardware JPEG Decode / Encode (RGBA8888)
 
     private fun decodePhotoToRgba(
@@ -306,8 +546,7 @@ class MainActivity : FlutterActivity() {
         }
 
         var sampleSize = 1
-        val minTarget = (maxLongEdge * 0.85).toInt()
-        while (origLong / (sampleSize * 2) >= minTarget) {
+        while (origLong / (sampleSize * 2) >= maxLongEdge) {
             sampleSize *= 2
         }
 

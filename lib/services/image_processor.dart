@@ -24,8 +24,8 @@ class ImageProcessor {
     'com.neizshya.vintagecamera/metadata',
   );
 
-  static const int _maxLongEdge = 2048;
-  static const int _jpegQuality = 92;
+  static const int _maxLongEdge = 2880;
+  static const int _jpegQuality = 95;
   static const int _lutSize = 17;
 
   Future<String> processFile({
@@ -147,7 +147,8 @@ class ImageProcessor {
 
     // Lens MTF profile: Holga 30% sweet spot + dreamy radial/swirl blur,
     // plastic 1-element (QuickSnap), sharp-center/smeary-corner (Mju-II / Lomo),
-    // Sonnar (Contax T2), global softness (Polaroid / EOS), or Nikkor/Zeiss clarity.
+    // Sonnar (Contax T2), plastic soft-focus (Polaroid), or crisp 35mm glass
+    // acutance (EOS 300 / Leica M6 / Nikkor FM2n / Zeiss G2).
     if (filter.holgaSweetSpotOptics) {
       current = _applyHolgaSweetSpotOptics(current);
     } else if (filter.softness > 0.04 && filter.smearyCornerStrength > 0.01) {
@@ -160,10 +161,13 @@ class ImageProcessor {
       current = _applyMjuSmearyOptics(current, filter.smearyCornerStrength);
     } else if (filter.centerWeightedSharpness) {
       current = _applyCenterWeightedOptics(current);
-    } else if (filter.softness > 0.04) {
+    } else if (filter.softness >= 0.45) {
       current = _applyMicroSoftness(current, filter.softness);
     } else if (filter.clarityBoost > 0.02) {
       current = _applyMicroClarity(current, filter.clarityBoost);
+    } else {
+      // Crisp 35mm glass detail preservation (Canon EOS 300 / Leica M6)
+      current = _applyMicroClarity(current, 0.16);
     }
 
     // Whole-frame soft Orton / diffusion glow (e.g. Polaroid 600 116mm f/11 dreamy spread).
@@ -415,10 +419,9 @@ class ImageProcessor {
     return source;
   }
 
-  /// Adds crisp optical micro-contrast / clarity (+10% local edge definition)
-  /// characteristic of all-glass Nikkor AI-S lenses.
+  /// Adds crisp optical micro-contrast / acutance for sharp 35mm glass lenses.
   static img.Image _applyMicroClarity(img.Image source, double clarity) {
-    final amount = (clarity * 1.45).clamp(0.0, 0.45);
+    final amount = (clarity * 1.95).clamp(0.22, 0.72);
     const inv6 = 1.0 / 6.0;
     final width = source.width;
     final height = source.height;
@@ -518,7 +521,7 @@ class ImageProcessor {
 
         if (distSq < 0.16) {
           final centerW = 1.0 - (distSq * 6.25);
-          final sharp = 0.09 * centerW;
+          final sharp = 0.24 * centerW;
           dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
           dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
           dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());
@@ -731,7 +734,7 @@ class ImageProcessor {
 
         if (distSq < 0.42) {
           final centerW = 1.0 - (distSq / 0.42);
-          final sharp = 0.22 * centerW;
+          final sharp = 0.38 * centerW;
           dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
           dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
           dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());
@@ -825,7 +828,7 @@ class ImageProcessor {
 
         if (distSq < 0.45) {
           final centerW = 1.0 - (distSq / 0.45);
-          final sharp = 0.14 * centerW;
+          final sharp = 0.30 * centerW;
           dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
           dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
           dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());

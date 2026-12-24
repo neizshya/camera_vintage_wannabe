@@ -35,6 +35,26 @@ void main() {
 
     when(() => cameraService.controller).thenReturn(null);
     when(() => cameraService.isInitialized).thenReturn(false);
+    when(() => cameraService.minExposureOffset).thenReturn(-2.0);
+    when(() => cameraService.maxExposureOffset).thenReturn(2.0);
+    when(() => cameraService.setExposureOffset(any()))
+        .thenAnswer((inv) async => inv.positionalArguments.first as double);
+    when(() => cameraService.setExposureLocked(any())).thenAnswer((_) async {});
+    when(() => cameraService.setFocusLocked(any())).thenAnswer((_) async {});
+    when(() => cameraService.getManualCapabilities())
+        .thenAnswer((_) async => const ManualCameraCapabilities(
+              supportsManualFocus: true,
+              supportsManualExposure: true,
+            ));
+    when(() => cameraService.setManualFocus(any())).thenAnswer((_) async => true);
+    when(() => cameraService.resetAutoFocus()).thenAnswer((_) async {});
+    when(
+      () => cameraService.setManualExposure(
+        iso: any(named: 'iso'),
+        durationSec: any(named: 'durationSec'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(() => cameraService.resetAutoExposure()).thenAnswer((_) async {});
     when(() => cameraService.dispose()).thenAnswer((_) async {});
     when(() => metadataService.initializeLocation()).thenAnswer((_) async {});
     when(
@@ -162,5 +182,40 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('4K 60FPS'), findsOneWidget);
+
+    // PRO control bar stays hidden in Auto mode, opens on PRO toggle, and locks AE/AF cleanly.
+    expect(find.byKey(const ValueKey('pro_control_bar')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('pro_mode_toggle_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pro_control_bar')), findsOneWidget);
+
+    // Verify EV, ISO, SS, and MF tabs appear in PRO control bar.
+    expect(find.byKey(const ValueKey('pro_tab_ev')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pro_tab_iso')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pro_tab_shutter')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pro_tab_focus')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('pro_tab_focus')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pro_focus_slider')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('pro_tab_iso')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pro_iso_slider')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('pro_tab_shutter')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pro_shutter_slider')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('pro_ae_lock_button')));
+    await tester.tap(find.byKey(const ValueKey('pro_af_lock_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('AE/AF LOCK'), findsOneWidget);
+
+    // Toggling PRO off cleanly hides the bar and clears lock badges.
+    await tester.tap(find.byKey(const ValueKey('pro_mode_toggle_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pro_control_bar')), findsNothing);
+    expect(find.text('AE/AF LOCK'), findsNothing);
   });
 }

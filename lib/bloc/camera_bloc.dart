@@ -41,6 +41,16 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<DateStampToggled>(_onDateStampToggled);
     on<FlashToggled>(_onFlashToggled);
     on<CameraSwitched>(_onCameraSwitched);
+    on<ProModeToggled>(_onProModeToggled);
+    on<ExposureOffsetChanged>(_onExposureOffsetChanged);
+    on<AeLockToggled>(_onAeLockToggled);
+    on<AfLockToggled>(_onAfLockToggled);
+    on<ProControlsReset>(_onProControlsReset);
+    on<ManualFocusChanged>(_onManualFocusChanged);
+    on<ManualFocusReset>(_onManualFocusReset);
+    on<ManualIsoChanged>(_onManualIsoChanged);
+    on<ManualShutterChanged>(_onManualShutterChanged);
+    on<ManualExposureReset>(_onManualExposureReset);
     on<PhotoCaptured>(_onPhotoCaptured);
     on<VideoRecordingToggled>(_onVideoRecordingToggled);
     on<GalleryOpened>(_onGalleryOpened);
@@ -68,7 +78,11 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   CameraController? get cameraController => _cameraService.controller;
 
   Future<void> focusAt(Offset normalizedPoint) =>
-      _cameraService.setFocusAndExposurePoint(normalizedPoint);
+      _cameraService.setFocusAndExposurePoint(
+        normalizedPoint,
+        focusLocked: state.isAfLocked || state.isManualFocus,
+        exposureLocked: state.isAeLocked || state.isManualExposure,
+      );
 
   /// Deletes a photo or video from Photos/MediaStore and updates BLoC gallery state.
   Future<bool> deleteGalleryAsset(String assetId) async {
@@ -119,9 +133,53 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         resolutionPreset: _resolutionForState(target),
         fps: target.isVideoMode ? target.videoFps.hardwareCaptureFps : null,
       );
+      final minEv = _cameraService.minExposureOffset;
+      final maxEv = _cameraService.maxExposureOffset;
+      final clampedEv = target.exposureOffset.clamp(minEv, maxEv).toDouble();
+      final caps = await _cameraService.getManualCapabilities();
+      if (target.isProMode) {
+        if (target.isManualExposure && caps.supportsManualExposure) {
+          await _cameraService.setManualExposure(
+            iso: target.manualIso.clamp(caps.minIso, caps.maxIso),
+            durationSec: target.manualShutterSec
+                .clamp(caps.minShutterSec, caps.maxShutterSec),
+          );
+        } else {
+          if (clampedEv.abs() >= 0.01) {
+            await _cameraService.setExposureOffset(clampedEv);
+          }
+          if (target.isAeLocked) {
+            await _cameraService.setExposureLocked(true);
+          }
+        }
+        if (target.isManualFocus && caps.supportsManualFocus) {
+          await _cameraService.setManualFocus(target.manualFocusPosition);
+        } else if (target.isAfLocked) {
+          await _cameraService.setFocusLocked(true);
+        }
+      }
       emit(
         target.copyWith(
           status: CameraStatus.ready,
+          minExposureOffset: minEv,
+          maxExposureOffset: maxEv,
+          exposureOffset: clampedEv,
+          supportsManualFocus: caps.supportsManualFocus,
+          supportsManualExposure: caps.supportsManualExposure,
+          minIso: caps.minIso,
+          maxIso: caps.maxIso,
+          minShutterSec: caps.minShutterSec,
+          maxShutterSec: caps.maxShutterSec,
+          manualIso: target.isManualExposure
+              ? target.manualIso.clamp(caps.minIso, caps.maxIso)
+              : caps.currentIso,
+          manualShutterSec: target.isManualExposure
+              ? target.manualShutterSec
+                  .clamp(caps.minShutterSec, caps.maxShutterSec)
+              : caps.currentShutterSec,
+          manualFocusPosition: target.isManualFocus
+              ? target.manualFocusPosition
+              : caps.currentLensPosition,
           galleryAssets: galleryAssets,
           clearError: true,
         ),
@@ -478,7 +536,29 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         resolutionPreset: _resolutionForState(state),
         fps: state.isVideoMode ? state.videoFps.hardwareCaptureFps : null,
       );
-      emit(state.copyWith(status: CameraStatus.ready, clearError: true));
+      final caps = await _cameraService.getManualCapabilities();
+      emit(
+        state.copyWith(
+          status: CameraStatus.ready,
+          exposureOffset: 0.0,
+          minExposureOffset: _cameraService.minExposureOffset,
+          maxExposureOffset: _cameraService.maxExposureOffset,
+          isAeLocked: false,
+          isAfLocked: false,
+          isManualFocus: false,
+          isManualExposure: false,
+          supportsManualFocus: caps.supportsManualFocus,
+          supportsManualExposure: caps.supportsManualExposure,
+          minIso: caps.minIso,
+          maxIso: caps.maxIso,
+          minShutterSec: caps.minShutterSec,
+          maxShutterSec: caps.maxShutterSec,
+          manualIso: caps.currentIso,
+          manualShutterSec: caps.currentShutterSec,
+          manualFocusPosition: caps.currentLensPosition,
+          clearError: true,
+        ),
+      );
     } catch (e) {
       emit(
         state.copyWith(
@@ -486,6 +566,295 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           errorMessage: 'Gagal mengganti kamera: $e',
         ),
       );
+    }
+  }
+
+  Future<void> _onProModeToggled(
+    ProModeToggled event,
+    Emitter<CameraState> emit,
+  ) async {
+    final nextPro = !state.isProMode;
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    if (!nextPro) {
+      // Returning to clean Auto mode resets EV, unlocks AE/AF, and restores auto MF/ISO/SS.
+      emit(
+        state.copyWith(
+          status: nextStatus,
+          isProMode: false,
+          exposureOffset: 0.0,
+          isAeLocked: false,
+          isAfLocked: false,
+          isManualFocus: false,
+          isManualExposure: false,
+          clearError: true,
+        ),
+      );
+      if (_cameraService.isInitialized) {
+        await _cameraService.resetAutoFocus();
+        await _cameraService.resetAutoExposure();
+        await _cameraService.setExposureLocked(false);
+        await _cameraService.setFocusLocked(false);
+        await _cameraService.setExposureOffset(0.0);
+      }
+      return;
+    }
+
+    final caps = _cameraService.isInitialized
+        ? await _cameraService.getManualCapabilities()
+        : null;
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isProMode: true,
+        minExposureOffset: _cameraService.minExposureOffset,
+        maxExposureOffset: _cameraService.maxExposureOffset,
+        supportsManualFocus: caps?.supportsManualFocus ?? state.supportsManualFocus,
+        supportsManualExposure:
+            caps?.supportsManualExposure ?? state.supportsManualExposure,
+        minIso: caps?.minIso ?? state.minIso,
+        maxIso: caps?.maxIso ?? state.maxIso,
+        minShutterSec: caps?.minShutterSec ?? state.minShutterSec,
+        maxShutterSec: caps?.maxShutterSec ?? state.maxShutterSec,
+        manualIso: caps?.currentIso ?? state.manualIso,
+        manualShutterSec: caps?.currentShutterSec ?? state.manualShutterSec,
+        manualFocusPosition:
+            caps?.currentLensPosition ?? state.manualFocusPosition,
+        clearError: true,
+      ),
+    );
+  }
+
+  Future<void> _onExposureOffsetChanged(
+    ExposureOffsetChanged event,
+    Emitter<CameraState> emit,
+  ) async {
+    final clamped = event.offset
+        .clamp(state.minExposureOffset, state.maxExposureOffset)
+        .toDouble();
+    final snapped = (clamped * 10).round() / 10.0;
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+    final wasManualExposure = state.isManualExposure;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isManualExposure: false,
+        exposureOffset: snapped,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      if (wasManualExposure) {
+        await _cameraService.resetAutoExposure();
+      }
+      await _cameraService.setExposureOffset(snapped);
+    }
+  }
+
+  Future<void> _onAeLockToggled(
+    AeLockToggled event,
+    Emitter<CameraState> emit,
+  ) async {
+    final nextLocked = !state.isAeLocked;
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+    final wasManualExposure = state.isManualExposure;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isAeLocked: nextLocked,
+        isManualExposure: false,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      if (wasManualExposure) {
+        await _cameraService.resetAutoExposure();
+      }
+      await _cameraService.setExposureLocked(nextLocked);
+    }
+  }
+
+  Future<void> _onAfLockToggled(
+    AfLockToggled event,
+    Emitter<CameraState> emit,
+  ) async {
+    final nextLocked = !state.isAfLocked;
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+    final wasManualFocus = state.isManualFocus;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isAfLocked: nextLocked,
+        isManualFocus: false,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      if (wasManualFocus) {
+        await _cameraService.resetAutoFocus();
+      }
+      await _cameraService.setFocusLocked(nextLocked);
+    }
+  }
+
+  Future<void> _onProControlsReset(
+    ProControlsReset event,
+    Emitter<CameraState> emit,
+  ) async {
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        exposureOffset: 0.0,
+        isAeLocked: false,
+        isAfLocked: false,
+        isManualFocus: false,
+        isManualExposure: false,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.resetAutoFocus();
+      await _cameraService.resetAutoExposure();
+      await _cameraService.setExposureLocked(false);
+      await _cameraService.setFocusLocked(false);
+      await _cameraService.setExposureOffset(0.0);
+    }
+  }
+
+  Future<void> _onManualFocusChanged(
+    ManualFocusChanged event,
+    Emitter<CameraState> emit,
+  ) async {
+    final clamped = event.position.clamp(0.0, 1.0).toDouble();
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isManualFocus: true,
+        isAfLocked: true,
+        manualFocusPosition: clamped,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.setManualFocus(clamped);
+    }
+  }
+
+  Future<void> _onManualFocusReset(
+    ManualFocusReset event,
+    Emitter<CameraState> emit,
+  ) async {
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isManualFocus: false,
+        isAfLocked: false,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.resetAutoFocus();
+      await _cameraService.setFocusLocked(false);
+    }
+  }
+
+  Future<void> _onManualIsoChanged(
+    ManualIsoChanged event,
+    Emitter<CameraState> emit,
+  ) async {
+    final clampedIso = event.iso.clamp(state.minIso, state.maxIso).toDouble();
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isManualExposure: true,
+        isAeLocked: true,
+        manualIso: clampedIso,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.setManualExposure(
+        iso: clampedIso,
+        durationSec: state.manualShutterSec,
+      );
+    }
+  }
+
+  Future<void> _onManualShutterChanged(
+    ManualShutterChanged event,
+    Emitter<CameraState> emit,
+  ) async {
+    final clampedDur = event.durationSec
+        .clamp(state.minShutterSec, state.maxShutterSec)
+        .toDouble();
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isManualExposure: true,
+        isAeLocked: true,
+        manualShutterSec: clampedDur,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.setManualExposure(
+        iso: state.manualIso,
+        durationSec: clampedDur,
+      );
+    }
+  }
+
+  Future<void> _onManualExposureReset(
+    ManualExposureReset event,
+    Emitter<CameraState> emit,
+  ) async {
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isManualExposure: false,
+        isAeLocked: false,
+        exposureOffset: 0.0,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.resetAutoExposure();
+      await _cameraService.setExposureLocked(false);
+      await _cameraService.setExposureOffset(0.0);
     }
   }
 

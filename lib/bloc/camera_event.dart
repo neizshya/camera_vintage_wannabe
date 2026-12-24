@@ -86,6 +86,66 @@ final class CameraSwitched extends CameraEvent {
   const CameraSwitched();
 }
 
+final class ProModeToggled extends CameraEvent {
+  const ProModeToggled();
+}
+
+final class ExposureOffsetChanged extends CameraEvent {
+  const ExposureOffsetChanged(this.offset);
+
+  final double offset;
+
+  @override
+  List<Object?> get props => [offset];
+}
+
+final class AeLockToggled extends CameraEvent {
+  const AeLockToggled();
+}
+
+final class AfLockToggled extends CameraEvent {
+  const AfLockToggled();
+}
+
+final class ProControlsReset extends CameraEvent {
+  const ProControlsReset();
+}
+
+final class ManualFocusChanged extends CameraEvent {
+  const ManualFocusChanged(this.position);
+
+  final double position;
+
+  @override
+  List<Object?> get props => [position];
+}
+
+final class ManualFocusReset extends CameraEvent {
+  const ManualFocusReset();
+}
+
+final class ManualIsoChanged extends CameraEvent {
+  const ManualIsoChanged(this.iso);
+
+  final double iso;
+
+  @override
+  List<Object?> get props => [iso];
+}
+
+final class ManualShutterChanged extends CameraEvent {
+  const ManualShutterChanged(this.durationSec);
+
+  final double durationSec;
+
+  @override
+  List<Object?> get props => [durationSec];
+}
+
+final class ManualExposureReset extends CameraEvent {
+  const ManualExposureReset();
+}
+
 final class PhotoCaptured extends CameraEvent {
   const PhotoCaptured();
 }

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bloc/camera_state.dart';
 import '../../models/filter_config.dart';
+import 'pro_control_bar.dart';
 
 /// Recessed optical viewfinder window with real-time analog film/camcorder grading
 /// (ColorMatrix + matte lifted shadows + highlight split-tone + light leak
@@ -21,6 +22,14 @@ class ViewfinderOverlay extends StatefulWidget {
     this.statusMessage,
     this.savedBannerText,
     this.onSavedBannerTap,
+    this.exposureOffset = 0.0,
+    this.isAeLocked = false,
+    this.isAfLocked = false,
+    this.isManualExposure = false,
+    this.manualIso = 200.0,
+    this.manualShutterSec = 1.0 / 125.0,
+    this.isManualFocus = false,
+    this.manualFocusPosition = 0.5,
     this.onFocusTap,
     this.onRetryInit,
     this.recordingStartedAt,
@@ -33,6 +42,14 @@ class ViewfinderOverlay extends StatefulWidget {
   final String? statusMessage;
   final String? savedBannerText;
   final VoidCallback? onSavedBannerTap;
+  final double exposureOffset;
+  final bool isAeLocked;
+  final bool isAfLocked;
+  final bool isManualExposure;
+  final double manualIso;
+  final double manualShutterSec;
+  final bool isManualFocus;
+  final double manualFocusPosition;
   final ValueChanged<Offset>? onFocusTap;
   final VoidCallback? onRetryInit;
   final DateTime? recordingStartedAt;
@@ -586,6 +603,42 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       ),
                     ),
                   ),
+                  // 14. Subtle Pro Mode manual readout & AE/AF Lock badge (bottom-left of viewfinder)
+                  if (widget.isAeLocked ||
+                      widget.isAfLocked ||
+                      widget.isManualExposure ||
+                      widget.isManualFocus ||
+                      widget.exposureOffset.abs() >= 0.05)
+                    Positioned(
+                      left: 10,
+                      bottom: 10,
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xCC141311),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: const Color(0xFFE09F3E),
+                              width: 0.9,
+                            ),
+                          ),
+                          child: Text(
+                            _buildProHudLabel(),
+                            style: const TextStyle(
+                              fontFamily: 'Courier',
+                              color: Color(0xFFE09F3E),
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -641,6 +694,34 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         child: viewport,
       ),
     );
+  }
+
+  String _buildProHudLabel() {
+    final parts = <String>[];
+    if (widget.isManualExposure) {
+      parts.add('ISO ${widget.manualIso.round()}');
+      parts.add(ProControlBar.formatShutter(widget.manualShutterSec));
+    } else if (widget.exposureOffset.abs() >= 0.05) {
+      final sign = widget.exposureOffset > 0 ? '+' : '';
+      parts.add('EV $sign${widget.exposureOffset.toStringAsFixed(1)}');
+    }
+    if (widget.isManualFocus) {
+      parts.add('MF ${ProControlBar.formatFocus(widget.manualFocusPosition)}');
+    }
+    if (!widget.isManualExposure && !widget.isManualFocus) {
+      if (widget.isAeLocked && widget.isAfLocked) {
+        parts.add('AE/AF LOCK');
+      } else if (widget.isAeLocked) {
+        parts.add('AE LOCK');
+      } else if (widget.isAfLocked) {
+        parts.add('AF LOCK');
+      }
+    } else if (widget.isAeLocked && !widget.isManualExposure) {
+      parts.add('AE LOCK');
+    } else if (widget.isAfLocked && !widget.isManualFocus) {
+      parts.add('AF LOCK');
+    }
+    return parts.join(' • ');
   }
 
   Widget _buildRecordingHud() {
@@ -767,40 +848,43 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
           ],
         ),
       ),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(14),
       alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.camera_outlined,
-            color: Colors.white70,
-            size: 36,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            widget.statusMessage ?? 'OPTICAL VIEWFINDER PREVIEW',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontFamily: 'Courier',
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.camera_outlined,
               color: Colors.white70,
-              fontSize: 11,
-              height: 1.4,
+              size: 36,
             ),
-          ),
-          if (widget.status == CameraStatus.error &&
-              widget.onRetryInit != null) ...[
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: widget.onRetryInit,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE09F3E),
-                foregroundColor: const Color(0xFF141311),
+            const SizedBox(height: 8),
+            Text(
+              widget.statusMessage ?? 'OPTICAL VIEWFINDER PREVIEW',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: 'Courier',
+                color: Colors.white70,
+                fontSize: 11,
+                height: 1.4,
               ),
-              child: const Text('Buka Ulang Kamera'),
             ),
+            if (widget.status == CameraStatus.error &&
+                widget.onRetryInit != null) ...[
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: widget.onRetryInit,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE09F3E),
+                  foregroundColor: const Color(0xFF141311),
+                ),
+                child: const Text('Buka Ulang Kamera'),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
