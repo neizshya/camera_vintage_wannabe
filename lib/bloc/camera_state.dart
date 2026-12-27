@@ -33,6 +33,9 @@ class CameraState extends Equatable {
     required this.selectedFilm,
     this.isDateStampEnabled = false,
     this.flashMode = FlashMode.off,
+    this.currentZoom = 1.0,
+    this.minZoomLevel = 1.0,
+    this.maxZoomLevel = 8.0,
     this.isProMode = false,
     this.exposureOffset = 0.0,
     this.minExposureOffset = -2.0,
@@ -81,6 +84,9 @@ class CameraState extends Equatable {
   final FilmStock selectedFilm;
   final bool isDateStampEnabled;
   final FlashMode flashMode;
+  final double currentZoom;
+  final double minZoomLevel;
+  final double maxZoomLevel;
   final bool isProMode;
   final double exposureOffset;
   final double minExposureOffset;
@@ -228,6 +234,17 @@ class CameraState extends Equatable {
   bool get hasPreviewablePhotos =>
       galleryAssets.isNotEmpty || lastCapturedPhoto != null;
 
+  /// Dynamic equivalent focal length (mm) reflecting the current zoom ring angle.
+  int get effectiveFocalLengthMm {
+    final baseZoom = selectedLens.zoomLevel > 0 ? selectedLens.zoomLevel : 1.0;
+    return (selectedLens.focalLengthMm * (currentZoom / baseZoom))
+        .round()
+        .clamp(8, 2000);
+  }
+
+  bool get isZoomedFromLensDefault =>
+      (currentZoom - selectedLens.zoomLevel).abs() >= 0.05;
+
   FilterConfig get activeFilter => FilterConfig.fromGear(
         camera: selectedCamera,
         lens: selectedLens,
@@ -245,6 +262,9 @@ class CameraState extends Equatable {
     FilmStock? selectedFilm,
     bool? isDateStampEnabled,
     FlashMode? flashMode,
+    double? currentZoom,
+    double? minZoomLevel,
+    double? maxZoomLevel,
     bool? isProMode,
     double? exposureOffset,
     double? minExposureOffset,
@@ -280,6 +300,9 @@ class CameraState extends Equatable {
       selectedFilm: selectedFilm ?? this.selectedFilm,
       isDateStampEnabled: isDateStampEnabled ?? this.isDateStampEnabled,
       flashMode: flashMode ?? this.flashMode,
+      currentZoom: currentZoom ?? this.currentZoom,
+      minZoomLevel: minZoomLevel ?? this.minZoomLevel,
+      maxZoomLevel: maxZoomLevel ?? this.maxZoomLevel,
       isProMode: isProMode ?? this.isProMode,
       exposureOffset: exposureOffset ?? this.exposureOffset,
       minExposureOffset: minExposureOffset ?? this.minExposureOffset,
@@ -319,6 +342,9 @@ class CameraState extends Equatable {
         selectedFilm,
         isDateStampEnabled,
         flashMode,
+        currentZoom,
+        minZoomLevel,
+        maxZoomLevel,
         isProMode,
         exposureOffset,
         minExposureOffset,

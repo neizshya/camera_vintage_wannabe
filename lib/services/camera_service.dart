@@ -63,6 +63,8 @@ class CameraService {
   double get minExposureOffset => _minExposureOffset;
   double get maxExposureOffset => _maxExposureOffset;
   double get exposureOffsetStepSize => _exposureOffsetStepSize;
+  double get minZoomLevel => _minZoom;
+  double get maxZoomLevel => _maxZoom;
 
   Future<void> initialize({
     CameraLensDirection? direction,
@@ -135,7 +137,8 @@ class CameraService {
 
     _controller = nextController;
     _minZoom = await nextController.getMinZoomLevel();
-    _maxZoom = await nextController.getMaxZoomLevel();
+    final hwMaxZoom = await nextController.getMaxZoomLevel();
+    _maxZoom = hwMaxZoom > _minZoom ? hwMaxZoom.clamp(_minZoom, 10.0) : _minZoom;
 
     try {
       final hwMin = await nextController.getMinExposureOffset();

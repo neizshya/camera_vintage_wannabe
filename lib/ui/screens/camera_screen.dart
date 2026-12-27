@@ -12,6 +12,7 @@ import '../../bloc/camera_event.dart';
 import '../../bloc/camera_state.dart';
 import '../../models/video_settings.dart';
 import '../widgets/gear_selector_bar.dart';
+import '../widgets/lens_zoom_arc_dial.dart';
 import '../widgets/pro_control_bar.dart';
 import '../widgets/viewfinder_overlay.dart';
 import 'preview_screen.dart';
@@ -29,6 +30,7 @@ class _CameraScreenState extends State<CameraScreen>
   Timer? _polaroidDismissTimer;
   String? _savedBannerText;
   Timer? _savedBannerTimer;
+  GearTab _activeGearTab = GearTab.camera;
 
   @override
   void initState() {
@@ -178,6 +180,21 @@ class _CameraScreenState extends State<CameraScreen>
                               ? '${state.videoResolution.label} ${state.videoFps.label}P'
                               : null,
                         ),
+                        if (_activeGearTab == GearTab.lens &&
+                            _developingPolaroidPath == null)
+                          Positioned(
+                            bottom: 0,
+                            child: LensZoomArcDial(
+                              currentZoom: state.currentZoom,
+                              minZoom: state.minZoomLevel,
+                              maxZoom: state.maxZoomLevel,
+                              defaultLensZoom: state.selectedLens.zoomLevel,
+                              effectiveFocalLengthMm:
+                                  state.effectiveFocalLengthMm,
+                              onZoomChanged: (zoom) =>
+                                  bloc.add(ZoomLevelChanged(zoom)),
+                            ),
+                          ),
                         if (_developingPolaroidPath != null)
                           Positioned(
                             bottom: 8,
@@ -239,7 +256,7 @@ class _CameraScreenState extends State<CameraScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '${state.selectedCamera.name} • ${state.selectedLens.focalLength} • ${state.selectedFilm.name}',
+                    '${state.selectedCamera.name} • ${state.isZoomedFromLensDefault ? '${state.effectiveFocalLengthMm}mm (${state.currentZoom.toStringAsFixed(1)}×)' : state.selectedLens.focalLength} • ${state.selectedFilm.name}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -450,6 +467,9 @@ class _CameraScreenState extends State<CameraScreen>
             onFilmSelected: (film) {
               HapticFeedback.selectionClick();
               bloc.add(FilmSelected(film));
+            },
+            onTabChanged: (tab) {
+              setState(() => _activeGearTab = tab);
             },
           ),
           AnimatedSize(

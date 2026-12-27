@@ -37,6 +37,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<VideoFpsSelected>(_onVideoFpsSelected);
     on<VintageCameraSelected>(_onVintageCameraSelected);
     on<LensSelected>(_onLensSelected);
+    on<ZoomLevelChanged>(_onZoomLevelChanged);
     on<FilmSelected>(_onFilmSelected);
     on<DateStampToggled>(_onDateStampToggled);
     on<FlashToggled>(_onFlashToggled);
@@ -158,9 +159,18 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           await _cameraService.setFocusLocked(true);
         }
       }
+      final minZoom = _cameraService.minZoomLevel;
+      final maxZoom = _cameraService.maxZoomLevel > minZoom
+          ? _cameraService.maxZoomLevel
+          : minZoom;
+      final clampedZoom =
+          target.selectedLens.zoomLevel.clamp(minZoom, maxZoom).toDouble();
       emit(
         target.copyWith(
           status: CameraStatus.ready,
+          currentZoom: clampedZoom,
+          minZoomLevel: minZoom,
+          maxZoomLevel: maxZoom,
           minExposureOffset: minEv,
           maxExposureOffset: maxEv,
           exposureOffset: clampedEv,
@@ -266,6 +276,9 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       selectedCamera: nextCamera,
       selectedLens: nextLens,
       selectedFilm: nextFilm,
+      currentZoom: nextLens.zoomLevel
+          .clamp(state.minZoomLevel, state.maxZoomLevel)
+          .toDouble(),
       isDateStampEnabled: nextCamera.defaultDateStamp,
       clearRecordingStart: true,
       clearError: true,
@@ -418,19 +431,23 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       }
     }
 
+    final clampedZoom = nextLens.zoomLevel
+        .clamp(state.minZoomLevel, state.maxZoomLevel)
+        .toDouble();
     emit(
       state.copyWith(
         status: nextStatus,
         selectedCamera: nextCamera,
         selectedLens: nextLens,
         selectedFilm: nextFilm,
+        currentZoom: clampedZoom,
         isDateStampEnabled: nextCamera.defaultDateStamp,
         clearError: true,
       ),
     );
 
     if (_cameraService.isInitialized) {
-      await _cameraService.setZoomLevel(nextLens.zoomLevel);
+      await _cameraService.setZoomLevel(clampedZoom);
     }
   }
 
@@ -444,17 +461,48 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+    final clampedZoom = event.lens.zoomLevel
+        .clamp(state.minZoomLevel, state.maxZoomLevel)
+        .toDouble();
 
     emit(
       state.copyWith(
         status: nextStatus,
         selectedLens: event.lens,
+        currentZoom: clampedZoom,
         clearError: true,
       ),
     );
 
     if (_cameraService.isInitialized) {
-      await _cameraService.setZoomLevel(event.lens.zoomLevel);
+      await _cameraService.setZoomLevel(clampedZoom);
+    }
+  }
+
+  Future<void> _onZoomLevelChanged(
+    ZoomLevelChanged event,
+    Emitter<CameraState> emit,
+  ) async {
+    final safeMin = state.minZoomLevel;
+    final safeMax =
+        state.maxZoomLevel > safeMin ? state.maxZoomLevel : safeMin;
+    final clamped = event.zoom.clamp(safeMin, safeMax).toDouble();
+    final snapped = (clamped * 100).round() / 100.0;
+    if ((snapped - state.currentZoom).abs() < 0.005) return;
+
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        currentZoom: snapped,
+        clearError: true,
+      ),
+    );
+
+    if (_cameraService.isInitialized) {
+      await _cameraService.setZoomLevel(snapped);
     }
   }
 
@@ -537,9 +585,18 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         fps: state.isVideoMode ? state.videoFps.hardwareCaptureFps : null,
       );
       final caps = await _cameraService.getManualCapabilities();
+      final minZoom = _cameraService.minZoomLevel;
+      final maxZoom = _cameraService.maxZoomLevel > minZoom
+          ? _cameraService.maxZoomLevel
+          : minZoom;
+      final clampedZoom =
+          state.selectedLens.zoomLevel.clamp(minZoom, maxZoom).toDouble();
       emit(
         state.copyWith(
           status: CameraStatus.ready,
+          currentZoom: clampedZoom,
+          minZoomLevel: minZoom,
+          maxZoomLevel: maxZoom,
           exposureOffset: 0.0,
           minExposureOffset: _cameraService.minExposureOffset,
           maxExposureOffset: _cameraService.maxExposureOffset,

@@ -65,6 +65,15 @@ final class LensSelected extends CameraEvent {
   List<Object?> get props => [lens];
 }
 
+final class ZoomLevelChanged extends CameraEvent {
+  const ZoomLevelChanged(this.zoom);
+
+  final double zoom;
+
+  @override
+  List<Object?> get props => [zoom];
+}
+
 final class FilmSelected extends CameraEvent {
   const FilmSelected(this.film);
 
