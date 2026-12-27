@@ -6,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../models/captured_photo.dart';
+import '../theme/camera_theme.dart';
 
 /// Full-screen swipeable media preview (photos & videos) connected directly
 /// to the iOS Photos library with slide browsing, video playback, and deletion.
@@ -568,9 +569,13 @@ class _PreviewScreenState extends State<PreviewScreen> {
               final isSelected = _selectedIds.contains(asset.id);
               final isVideo = asset.type == AssetType.video;
 
-              return GestureDetector(
-                key: ValueKey('preview_grid_item_${asset.id}'),
-                onTap: () => _toggleAssetSelection(asset.id),
+              return Semantics(
+                button: true,
+                selected: isSelected,
+                label: isVideo ? 'Pilih video ${index + 1}' : 'Pilih foto ${index + 1}',
+                child: GestureDetector(
+                  key: ValueKey('preview_grid_item_${asset.id}'),
+                  onTap: () => _toggleAssetSelection(asset.id),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
                   decoration: BoxDecoration(
@@ -634,7 +639,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                               style: const TextStyle(
                                 fontFamily: 'Courier',
                                 color: Colors.white,
-                                fontSize: 9,
+                                fontSize: 9.5,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -643,6 +648,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                     ],
                   ),
                 ),
+              ),
               );
             },
           ),
@@ -663,10 +669,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
                   ? _handleBatchDeleteSelected
                   : null,
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFD93829),
+                backgroundColor: CameraThemeTokens.recordRed,
                 disabledBackgroundColor: const Color(0xFF2C2926),
                 foregroundColor: Colors.white,
-                disabledForegroundColor: const Color(0xFF7B766E),
+                disabledForegroundColor: CameraThemeTokens.textMuted,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -922,7 +928,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                           style: const TextStyle(
                             fontFamily: 'Courier',
                             color: Colors.white,
-                            fontSize: 8,
+                            fontSize: 9.5,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -1009,6 +1015,7 @@ class _VideoFilePlayerState extends State<_VideoFilePlayer> {
   late final VideoPlayerController _controller;
   bool _initialized = false;
   bool _muted = false;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -1019,6 +1026,11 @@ class _VideoFilePlayerState extends State<_VideoFilePlayer> {
         if (!mounted) return;
         setState(() => _initialized = true);
         _controller.play();
+      }).catchError((Object error) {
+        if (!mounted) return;
+        setState(() {
+          _errorMessage = 'Video tidak dapat diputar. Coba buka langsung di Photos.';
+        });
       });
   }
 
@@ -1049,10 +1061,36 @@ class _VideoFilePlayerState extends State<_VideoFilePlayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (_errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.videocam_off_outlined,
+                color: CameraThemeTokens.textMuted,
+                size: 48,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: CameraThemeTokens.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (!_initialized) {
       return const Center(
         child: CircularProgressIndicator(
-          color: Color(0xFFE09F3E),
+          color: CameraThemeTokens.accent,
           strokeWidth: 2,
         ),
       );
@@ -1090,20 +1128,32 @@ class _VideoFilePlayerState extends State<_VideoFilePlayer> {
                       ),
                     ),
                   Positioned(
-                    right: 10,
-                    bottom: 14,
-                    child: GestureDetector(
-                      onTap: _toggleMute,
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.6),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          _muted ? Icons.volume_off : Icons.volume_up,
-                          color: Colors.white,
-                          size: 18,
+                    right: 4,
+                    bottom: 10,
+                    child: Semantics(
+                      button: true,
+                      toggled: _muted,
+                      label: _muted ? 'Nyalakan suara video' : 'Bisukan suara video',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _toggleMute,
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.65),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                _muted ? Icons.volume_off : Icons.volume_up,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),

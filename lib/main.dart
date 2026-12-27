@@ -10,6 +10,7 @@ import 'services/image_processor.dart';
 import 'services/metadata_service.dart';
 import 'services/video_processor.dart';
 import 'ui/screens/camera_screen.dart';
+import 'ui/theme/camera_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -41,10 +42,13 @@ class VintageCameraApp extends StatelessWidget {
       title: 'Vintage Camera 90s',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0E0E10),
+        scaffoldBackgroundColor: CameraThemeTokens.bgDeep,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFF5A623),
+          seedColor: CameraThemeTokens.accent,
           brightness: Brightness.dark,
+        ).copyWith(
+          surface: CameraThemeTokens.surface,
+          primary: CameraThemeTokens.accent,
         ),
       ),
       home: BlocProvider<CameraBloc>(

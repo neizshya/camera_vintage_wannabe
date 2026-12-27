@@ -30,6 +30,7 @@ class ViewfinderOverlay extends StatefulWidget {
     this.manualShutterSec = 1.0 / 125.0,
     this.isManualFocus = false,
     this.manualFocusPosition = 0.5,
+    this.isZoomDialOpen = false,
     this.onFocusTap,
     this.onRetryInit,
     this.recordingStartedAt,
@@ -50,6 +51,7 @@ class ViewfinderOverlay extends StatefulWidget {
   final double manualShutterSec;
   final bool isManualFocus;
   final double manualFocusPosition;
+  final bool isZoomDialOpen;
   final ValueChanged<Offset>? onFocusTap;
   final VoidCallback? onRetryInit;
   final DateTime? recordingStartedAt;
@@ -73,7 +75,6 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
   void initState() {
     super.initState();
     _syncRecTimer();
-    _syncGrainTimer();
   }
 
   @override
@@ -102,9 +103,18 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     super.dispose();
   }
 
-  /// Animates procedural film grain dynamically when live camera is streaming.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncGrainTimer();
+  }
+
+  /// Animates procedural film grain dynamically unless reduced motion is enabled.
   void _syncGrainTimer() {
-    final isLiveStreaming = widget.controller != null &&
+    final disableAnimations =
+        mounted && MediaQuery.disableAnimationsOf(context);
+    final isLiveStreaming = !disableAnimations &&
+        widget.controller != null &&
         widget.controller!.value.isInitialized &&
         widget.status != CameraStatus.loading &&
         widget.filter.grainIntensity > 0.01;
@@ -611,7 +621,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       widget.exposureOffset.abs() >= 0.05)
                     Positioned(
                       left: 10,
-                      bottom: 10,
+                      bottom: widget.isZoomDialOpen ? 102 : 10,
                       child: IgnorePointer(
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -673,15 +683,8 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
             color: widget.status == CameraStatus.recording
                 ? const Color(0xFFD93829)
                 : const Color(0xFF3A3732),
-            width: 1.5,
+            width: 1.2,
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.65),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
         ),
         child: viewport,
       );
@@ -1198,7 +1201,10 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
       right: 14,
       bottom: 12,
       child: IgnorePointer(
-        child: Text(
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 120),
+          opacity: widget.isZoomDialOpen ? 0.0 : 1.0,
+          child: Text(
           "'$yy $mm $dd",
           style: TextStyle(
             fontFamily: 'Courier',
@@ -1213,6 +1219,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../models/camera_lens.dart';
 import '../../models/film_stock.dart';
 import '../../models/vintage_camera.dart';
+import '../theme/camera_theme.dart';
 
 enum GearTab { camera, lens, film }
 
@@ -105,78 +106,88 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
   }) {
     final isSelected = _activeTab == tab;
     return Expanded(
-      child: GestureDetector(
-        key: ValueKey('gear_tab_${tab.name}'),
-        onTap: () {
-          setState(() => _activeTab = tab);
-          widget.onTabChanged?.call(tab);
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
-          decoration: BoxDecoration(
-            gradient: isSelected
-                ? const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFF34312C), Color(0xFF23211E)],
-                  )
-                : null,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: isSelected
-                  ? const Color(0xFFE09F3E).withValues(alpha: 0.7)
-                  : Colors.transparent,
-              width: 1,
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: '$label: $activeValue',
+        child: GestureDetector(
+          key: ValueKey('gear_tab_${tab.name}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            setState(() => _activeTab = tab);
+            widget.onTabChanged?.call(tab);
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
+              decoration: BoxDecoration(
+                gradient: isSelected
+                    ? const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFF34312C), Color(0xFF23211E)],
+                      )
+                    : null,
+                borderRadius: BorderRadius.circular(CameraThemeTokens.rControl),
+                border: Border.all(
+                  color: isSelected
+                      ? CameraThemeTokens.accent.withValues(alpha: 0.7)
+                      : Colors.transparent,
+                  width: 1,
+                ),
+              ),
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (dotColor != null) ...[
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: dotColor,
-                        shape: BoxShape.circle,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (dotColor != null) ...[
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: 'Courier',
+                          color: isSelected
+                              ? CameraThemeTokens.accent
+                              : CameraThemeTokens.textMuted,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.8,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
                   Text(
-                    label,
+                    activeValue,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontFamily: 'Courier',
                       color: isSelected
-                          ? const Color(0xFFE09F3E)
-                          : const Color(0xFF7B766E),
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.0,
+                          ? CameraThemeTokens.textPrimary
+                          : CameraThemeTokens.textSecondary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 2),
-              Text(
-                activeValue,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: isSelected
-                      ? const Color(0xFFF6F2EA)
-                      : const Color(0xFFB5B0A6),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -277,102 +288,107 @@ class _CameraBodyCard extends StatelessWidget {
             ? '16:9'
             : ((camera.frameRatio - 4 / 3).abs() < 0.05 ? '4:3' : '3:2'));
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        width: 152,
-        padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: isSelected
-                ? const [Color(0xFF2E2B26), Color(0xFF1D1B18)]
-                : const [Color(0xFF1D1C1A), Color(0xFF141312)],
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${camera.name}, ${camera.typeLabel} ${camera.era}',
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          width: 152,
+          padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: isSelected
+                  ? const [Color(0xFF2E2B26), Color(0xFF1D1B18)]
+                  : const [Color(0xFF1D1C1A), Color(0xFF141312)],
+            ),
+            borderRadius: BorderRadius.circular(CameraThemeTokens.rPanel),
+            border: Border.all(
+              color: isSelected
+                  ? CameraThemeTokens.accent
+                  : const Color(0xFF312E29),
+              width: isSelected ? 1.4 : 1,
+            ),
           ),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isSelected
-                ? const Color(0xFFE09F3E)
-                : const Color(0xFF312E29),
-            width: isSelected ? 1.4 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isSelected
-                        ? const Color(0xFFD94A38)
-                        : const Color(0xFF4A4741),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    camera.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
                       color: isSelected
-                          ? const Color(0xFFF6F2EA)
-                          : const Color(0xFFB5B0A6),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
+                          ? const Color(0xFFD94A38)
+                          : const Color(0xFF4A4741),
                     ),
                   ),
-                ),
-              ],
-            ),
-            Text(
-              '${camera.typeLabel} • ${camera.era}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFF8B867D),
-                fontSize: 10,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      camera.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isSelected
+                            ? CameraThemeTokens.textPrimary
+                            : CameraThemeTokens.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    camera.hasFixedLens
-                        ? 'FIXED'
-                        : '${camera.availableLenses.length} LENSES',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: 'Courier',
-                      color: isSelected
-                          ? const Color(0xFFE09F3E)
-                          : const Color(0xFF6E6A63),
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
+              Text(
+                '${camera.typeLabel} • ${camera.era}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: CameraThemeTokens.textMuted,
+                  fontSize: 10,
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      camera.hasFixedLens
+                          ? 'FIXED'
+                          : '${camera.availableLenses.length} LENSES',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Courier',
+                        color: isSelected
+                            ? CameraThemeTokens.accent
+                            : CameraThemeTokens.textMuted,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  ratioLabel,
-                  style: const TextStyle(
-                    fontFamily: 'Courier',
-                    color: Color(0xFF7B766E),
-                    fontSize: 9.5,
+                  const SizedBox(width: 6),
+                  Text(
+                    ratioLabel,
+                    style: const TextStyle(
+                      fontFamily: 'Courier',
+                      color: CameraThemeTokens.textMuted,
+                      fontSize: 9.5,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -397,71 +413,80 @@ class _LensBarrelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        width: 148,
-        padding: const EdgeInsets.all(9),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF262420) : const Color(0xFF161513),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${lens.name}, ${lens.focalLength}',
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          width: 148,
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
             color: isSelected
-                ? const Color(0xFFE09F3E)
-                : const Color(0xFF312E29),
-            width: isSelected ? 1.4 : 1,
+                ? CameraThemeTokens.cardSelected
+                : CameraThemeTokens.card,
+            borderRadius: BorderRadius.circular(CameraThemeTokens.rPanel),
+            border: Border.all(
+              color: isSelected
+                  ? CameraThemeTokens.accent
+                  : const Color(0xFF312E29),
+              width: isSelected ? 1.4 : 1,
+            ),
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Text(
-                  lens.focalLength,
-                  style: TextStyle(
-                    fontFamily: 'Courier',
-                    color: isSelected
-                        ? const Color(0xFFE09F3E)
-                        : const Color(0xFFD1CCC2),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    lens.focalLength,
+                    style: TextStyle(
+                      fontFamily: 'Courier',
+                      color: isSelected
+                          ? CameraThemeTokens.accent
+                          : CameraThemeTokens.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '${lens.zoomLevel.toStringAsFixed(1)}x',
-                  style: const TextStyle(
-                    fontFamily: 'Courier',
-                    color: Color(0xFF8B867D),
-                    fontSize: 10,
+                  const Spacer(),
+                  Text(
+                    '${lens.zoomLevel.toStringAsFixed(1)}x',
+                    style: const TextStyle(
+                      fontFamily: 'Courier',
+                      color: CameraThemeTokens.textMuted,
+                      fontSize: 10,
+                    ),
                   ),
+                ],
+              ),
+              Text(
+                lens.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isSelected
+                      ? CameraThemeTokens.textPrimary
+                      : CameraThemeTokens.textSecondary,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
                 ),
-              ],
-            ),
-            Text(
-              lens.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: isSelected ? Colors.white : const Color(0xFFB5B0A6),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
               ),
-            ),
-            Text(
-              isFixed ? 'FIXED • $cameraName' : 'MOUNT • $cameraName',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Courier',
-                color: Color(0xFF757068),
-                fontSize: 8.5,
+              Text(
+                isFixed ? 'FIXED • $cameraName' : 'MOUNT • $cameraName',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'Courier',
+                  color: CameraThemeTokens.textMuted,
+                  fontSize: 9.5,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -484,75 +509,87 @@ class _FilmCanisterCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final canisterColor = Color(film.accentColorValue);
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        width: 146,
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF262420) : const Color(0xFF161513),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isSelected ? canisterColor : const Color(0xFF312E29),
-            width: isSelected ? 1.5 : 1,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${film.name}, ISO ${film.iso}',
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          width: 146,
+          decoration: BoxDecoration(
+            color: isSelected
+                ? CameraThemeTokens.cardSelected
+                : CameraThemeTokens.card,
+            borderRadius: BorderRadius.circular(CameraThemeTokens.rPanel),
+            border: Border.all(
+              color: isSelected ? canisterColor : const Color(0xFF312E29),
+              width: isSelected ? 1.5 : 1,
+            ),
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Row(
-          children: [
-            Container(width: 10, color: canisterColor),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      film.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isSelected
-                            ? Colors.white
-                            : const Color(0xFFBDB8AE),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      film.era,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF8B867D),
-                        fontSize: 10,
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: canisterColor.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                      child: Text(
-                        'ISO ${film.iso}',
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            children: [
+              Container(width: 10, color: canisterColor),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        film.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontFamily: 'Courier',
-                          color: canisterColor,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
+                          color: isSelected
+                              ? CameraThemeTokens.textPrimary
+                              : CameraThemeTokens.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ),
-                  ],
+                      Text(
+                        film.era,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: CameraThemeTokens.textMuted,
+                          fontSize: 10,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: canisterColor.withValues(alpha: 0.24),
+                          borderRadius:
+                              BorderRadius.circular(CameraThemeTokens.rSmall),
+                          border: Border.all(
+                            color: canisterColor.withValues(alpha: 0.72),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Text(
+                          'ISO ${film.iso}',
+                          style: const TextStyle(
+                            fontFamily: 'Courier',
+                            color: CameraThemeTokens.textPrimary,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

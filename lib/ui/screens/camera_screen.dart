@@ -11,6 +11,7 @@ import '../../bloc/camera_bloc.dart';
 import '../../bloc/camera_event.dart';
 import '../../bloc/camera_state.dart';
 import '../../models/video_settings.dart';
+import '../theme/camera_theme.dart';
 import '../widgets/gear_selector_bar.dart';
 import '../widgets/lens_zoom_arc_dial.dart';
 import '../widgets/pro_control_bar.dart';
@@ -90,7 +91,7 @@ class _CameraScreenState extends State<CameraScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF131210),
+      backgroundColor: CameraThemeTokens.bgDeep,
       body: SafeArea(
         child: BlocConsumer<CameraBloc, CameraState>(
           listenWhen: (previous, current) =>
@@ -173,6 +174,8 @@ class _CameraScreenState extends State<CameraScreen>
                           manualShutterSec: state.manualShutterSec,
                           isManualFocus: state.isManualFocus,
                           manualFocusPosition: state.manualFocusPosition,
+                          isZoomDialOpen: _activeGearTab == GearTab.lens &&
+                              _developingPolaroidPath == null,
                           onFocusTap: bloc.focusAt,
                           onRetryInit: () => bloc.add(const CameraInitialized()),
                           recordingStartedAt: state.recordingStartedAt,
@@ -338,10 +341,10 @@ class _CameraScreenState extends State<CameraScreen>
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           _MetallicSwitchButton(
             key: const ValueKey('pro_mode_toggle_button'),
-            tooltip: 'Pro Mode (EV & AE/AF Lock)',
+            tooltip: 'Pro Mode (EV, ISO, SS, MF)',
             isActive: state.isProMode,
             onPressed: () {
               HapticFeedback.selectionClick();
@@ -355,12 +358,11 @@ class _CameraScreenState extends State<CameraScreen>
                 fontWeight: FontWeight.w900,
                 letterSpacing: 0.2,
                 color: state.isProMode
-                    ? const Color(0xFFE09F3E)
-                    : const Color(0xFF9E988E),
+                    ? CameraThemeTokens.accent
+                    : CameraThemeTokens.textSecondary,
               ),
             ),
           ),
-          const SizedBox(width: 5),
           _MetallicSwitchButton(
             tooltip: 'Quartz Date Stamp',
             isActive: state.isDateStampEnabled,
@@ -377,12 +379,11 @@ class _CameraScreenState extends State<CameraScreen>
                 fontSize: 10.5,
                 fontWeight: FontWeight.w800,
                 color: state.isDateStampEnabled
-                    ? const Color(0xFFFF8833)
-                    : const Color(0xFF9E988E),
+                    ? CameraThemeTokens.dateOrange
+                    : CameraThemeTokens.textSecondary,
               ),
             ),
           ),
-          const SizedBox(width: 5),
           _MetallicSwitchButton(
             tooltip: state.isVideoMode ? 'Video Torch' : 'Flash Mode',
             isActive: state.flashMode != FlashMode.off,
@@ -402,11 +403,10 @@ class _CameraScreenState extends State<CameraScreen>
                     },
               size: 16,
               color: state.flashMode != FlashMode.off
-                  ? const Color(0xFFE09F3E)
-                  : const Color(0xFF9E988E),
+                  ? CameraThemeTokens.accent
+                  : CameraThemeTokens.textSecondary,
             ),
           ),
-          const SizedBox(width: 5),
           _MetallicSwitchButton(
             tooltip: 'Ganti Kamera',
             onPressed: state.canCapture && !state.isRecording
@@ -418,7 +418,7 @@ class _CameraScreenState extends State<CameraScreen>
             child: const Icon(
               Icons.cameraswitch_outlined,
               size: 16,
-              color: Color(0xFFCCC6BC),
+              color: CameraThemeTokens.textSecondary,
             ),
           ),
         ],
@@ -540,47 +540,52 @@ class _CameraScreenState extends State<CameraScreen>
                         },
                 ),
                 _buildMainShutterOrRecButton(context, state),
-                GestureDetector(
-                  key: const ValueKey('open_gallery_button'),
-                  onTap: state.isRecording
-                      ? null
-                      : () => bloc.add(const GalleryOpened()),
-                  child: Opacity(
-                    opacity: state.isRecording ? 0.35 : 1.0,
-                    child: Container(
-                      width: 54,
-                      height: 54,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF2E2C28), Color(0xFF191815)],
-                        ),
-                        border: Border.all(
-                          color: const Color(0xFF47433D),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.photo_library_outlined,
-                            color: Color(0xFFD5CFC4),
-                            size: 19,
+                Semantics(
+                  button: true,
+                  enabled: !state.isRecording,
+                  label: 'Buka Galeri Photos',
+                  child: GestureDetector(
+                    key: const ValueKey('open_gallery_button'),
+                    onTap: state.isRecording
+                        ? null
+                        : () => bloc.add(const GalleryOpened()),
+                    child: Opacity(
+                      opacity: state.isRecording ? 0.35 : 1.0,
+                      child: Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFF2E2C28), Color(0xFF191815)],
                           ),
-                          SizedBox(height: 2),
-                          Text(
-                            'PHOTOS',
-                            style: TextStyle(
-                              fontFamily: 'Courier',
-                              color: Color(0xFF9C968B),
-                              fontSize: 7.5,
-                              fontWeight: FontWeight.w700,
+                          border: Border.all(
+                            color: const Color(0xFF47433D),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: const Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.photo_library_outlined,
+                              color: CameraThemeTokens.textPrimary,
+                              size: 19,
                             ),
-                          ),
-                        ],
+                            SizedBox(height: 1),
+                            Text(
+                              'PHOTOS',
+                              style: TextStyle(
+                                fontFamily: 'Courier',
+                                color: CameraThemeTokens.textSecondary,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -747,20 +752,26 @@ class _CameraScreenState extends State<CameraScreen>
     final isRecording = state.isRecording;
     final enabled = isVideo ? (state.canCapture || isRecording) : state.canCapture;
 
-    return GestureDetector(
-      key: const ValueKey('shutter_button'),
-      onTap: enabled
-          ? () {
-              HapticFeedback.heavyImpact();
-              SystemSound.play(SystemSoundType.click);
-              if (isVideo) {
-                bloc.add(const VideoRecordingToggled());
-              } else {
-                bloc.add(const PhotoCaptured());
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: isVideo
+          ? (isRecording ? 'Hentikan rekaman video' : 'Mulai rekam video')
+          : 'Ambil foto',
+      child: GestureDetector(
+        key: const ValueKey('shutter_button'),
+        onTap: enabled
+            ? () {
+                HapticFeedback.heavyImpact();
+                SystemSound.play(SystemSoundType.click);
+                if (isVideo) {
+                  bloc.add(const VideoRecordingToggled());
+                } else {
+                  bloc.add(const PhotoCaptured());
+                }
               }
-            }
-          : null,
-      child: AnimatedOpacity(
+            : null,
+        child: AnimatedOpacity(
         duration: const Duration(milliseconds: 150),
         opacity: enabled ? 1.0 : 0.45,
         child: Container(
@@ -838,6 +849,7 @@ class _CameraScreenState extends State<CameraScreen>
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -878,29 +890,42 @@ class _ModePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? accentColor.withValues(alpha: 0.22)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: isSelected ? accentColor : Colors.transparent,
-            width: 1,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontFamily: 'Courier',
-            color: isSelected ? Colors.white : const Color(0xFF7D7870),
-            fontSize: 10,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.8,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      enabled: onTap != null,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 34, minWidth: 48),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? accentColor.withValues(alpha: 0.22)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(CameraThemeTokens.rSmall),
+              border: Border.all(
+                color: isSelected ? accentColor : Colors.transparent,
+                width: 1,
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Courier',
+                color: isSelected
+                    ? CameraThemeTokens.textPrimary
+                    : CameraThemeTokens.textMuted,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.8,
+              ),
+            ),
           ),
         ),
       ),
@@ -924,31 +949,44 @@ class _MetallicSwitchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        onTap: onPressed,
-        child: Opacity(
-          opacity: onPressed == null ? 0.45 : 1.0,
-          child: Container(
-            width: 34,
-            height: 34,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF33302B), Color(0xFF1A1916)],
-              ),
-              border: Border.all(
-                color: isActive
-                    ? const Color(0xFFE09F3E)
-                    : const Color(0xFF433F39),
-                width: 1.1,
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      toggled: isActive,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPressed,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Opacity(
+                opacity: onPressed == null ? 0.45 : 1.0,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF33302B), Color(0xFF1A1916)],
+                    ),
+                    border: Border.all(
+                      color: isActive
+                          ? CameraThemeTokens.accent
+                          : const Color(0xFF433F39),
+                      width: 1.1,
+                    ),
+                  ),
+                  child: child,
+                ),
               ),
             ),
-            child: child,
           ),
         ),
       ),
@@ -1009,9 +1047,14 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
   Widget build(BuildContext context) {
     final isVideoThumb = widget.latestAsset?.type == AssetType.video;
 
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: Stack(
+    return Semantics(
+      button: true,
+      label: widget.photoCount > 0
+          ? 'Preview galeri (${widget.photoCount} item)'
+          : 'Preview galeri',
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Stack(
         clipBehavior: Clip.none,
         children: [
           Container(
@@ -1051,15 +1094,15 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE09F3E),
-                  borderRadius: BorderRadius.circular(8),
+                  color: CameraThemeTokens.accent,
+                  borderRadius: BorderRadius.circular(CameraThemeTokens.rControl),
                 ),
                 child: Text(
                   '${widget.photoCount}',
                   style: const TextStyle(
                     fontFamily: 'Courier',
-                    color: Color(0xFF141311),
-                    fontSize: 9,
+                    color: CameraThemeTokens.panel,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -1067,6 +1110,7 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
             ),
         ],
       ),
+    ),
     );
   }
 
@@ -1158,7 +1202,7 @@ class _PolaroidDevelopingCardState extends State<_PolaroidDevelopingCard>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 3400),
-    )..forward();
+    );
 
     _ejectSlide = CurvedAnimation(
       parent: _controller,
@@ -1168,6 +1212,16 @@ class _PolaroidDevelopingCardState extends State<_PolaroidDevelopingCard>
       parent: _controller,
       curve: const Interval(0.14, 1.0, curve: Curves.easeInOutCubic),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1.0;
+    } else if (_controller.status == AnimationStatus.dismissed) {
+      _controller.forward();
+    }
   }
 
   @override
@@ -1228,21 +1282,33 @@ class _PolaroidDevelopingCardState extends State<_PolaroidDevelopingCard>
                                   .withValues(alpha: opacifierAlpha * 0.96),
                             ),
                             Positioned(
-                              top: 4,
-                              right: 4,
-                              child: GestureDetector(
-                                onTap: widget.onClose,
-                                child: Container(
-                                  width: 20,
-                                  height: 20,
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.45),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.close,
-                                    size: 12,
-                                    color: Colors.white,
+                              top: -6,
+                              right: -6,
+                              child: Semantics(
+                                button: true,
+                                label: 'Tutup kartu Polaroid',
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: widget.onClose,
+                                  child: SizedBox(
+                                    width: 44,
+                                    height: 44,
+                                    child: Center(
+                                      child: Container(
+                                        width: 22,
+                                        height: 22,
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.65),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.close,
+                                          size: 13,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1257,7 +1323,7 @@ class _PolaroidDevelopingCardState extends State<_PolaroidDevelopingCard>
                       style: const TextStyle(
                         fontFamily: 'Courier',
                         color: Color(0xFF4A4842),
-                        fontSize: 8.5,
+                        fontSize: 9.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.6,
                       ),

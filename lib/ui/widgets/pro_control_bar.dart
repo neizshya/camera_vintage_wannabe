@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/camera_theme.dart';
+
 enum _ProTab { ev, iso, shutter, focus }
 
 /// Compact tactile rangefinder/SLR manual control bar for Photo & Video PRO mode:
@@ -435,52 +437,58 @@ class _ProTabChip extends StatelessWidget {
         : (isActive ? const Color(0xFF7B5B28) : const Color(0xFF2F2C27));
 
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? const Color(0x2AE09F3E)
-                : const Color(0xFF1C1B18),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: borderColor,
-              width: isSelected ? 1.2 : 0.9,
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: '$label: $value',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? CameraThemeTokens.accent.withValues(alpha: 0.16)
+                  : CameraThemeTokens.controlBg,
+              borderRadius: BorderRadius.circular(CameraThemeTokens.rSmall),
+              border: Border.all(
+                color: borderColor,
+                width: isSelected ? 1.2 : 0.9,
+              ),
             ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                style: TextStyle(
-                  fontFamily: 'Courier',
-                  color: isSelected || isActive
-                      ? const Color(0xFFE09F3E)
-                      : const Color(0xFF8C867C),
-                  fontSize: 8,
-                  fontWeight: FontWeight.w800,
-                  height: 1.05,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: 'Courier',
+                    color: isSelected || isActive
+                        ? CameraThemeTokens.accent
+                        : CameraThemeTokens.textMuted,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.05,
+                  ),
                 ),
-              ),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Courier',
-                  color: isActive
-                      ? const Color(0xFFE09F3E)
-                      : const Color(0xFFE8E2D6),
-                  fontSize: 9,
-                  fontWeight: FontWeight.w900,
-                  height: 1.15,
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Courier',
+                    color: isActive
+                        ? CameraThemeTokens.accent
+                        : CameraThemeTokens.textPrimary,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    height: 1.15,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -525,8 +533,8 @@ class _SliderRow extends StatelessWidget {
                       leftLabel,
                       style: const TextStyle(
                         fontFamily: 'Courier',
-                        color: Color(0xFF706B62),
-                        fontSize: 8,
+                        color: CameraThemeTokens.textMuted,
+                        fontSize: 9.5,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -534,8 +542,8 @@ class _SliderRow extends StatelessWidget {
                       centerLabel,
                       style: const TextStyle(
                         fontFamily: 'Courier',
-                        color: Color(0xFFB5AFA4),
-                        fontSize: 8.5,
+                        color: CameraThemeTokens.textSecondary,
+                        fontSize: 9.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -543,8 +551,8 @@ class _SliderRow extends StatelessWidget {
                       rightLabel,
                       style: const TextStyle(
                         fontFamily: 'Courier',
-                        color: Color(0xFF706B62),
-                        fontSize: 8,
+                        color: CameraThemeTokens.textMuted,
+                        fontSize: 9.5,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -555,39 +563,54 @@ class _SliderRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        GestureDetector(
-          key: resetKey,
-          onTap: showAutoReset
-              ? () {
-                  HapticFeedback.lightImpact();
-                  onAutoReset();
-                }
-              : null,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 140),
-            opacity: showAutoReset ? 1.0 : 0.32,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-              decoration: BoxDecoration(
-                color: showAutoReset
-                    ? const Color(0x28E09F3E)
-                    : const Color(0xFF1C1B18),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(
-                  color: showAutoReset
-                      ? const Color(0xFFE09F3E)
-                      : const Color(0xFF34312C),
-                ),
-              ),
-              child: Text(
-                'AUTO',
-                style: TextStyle(
-                  fontFamily: 'Courier',
-                  color: showAutoReset
-                      ? const Color(0xFFE09F3E)
-                      : const Color(0xFF8C867C),
-                  fontSize: 8.5,
-                  fontWeight: FontWeight.w900,
+        Semantics(
+          button: true,
+          enabled: showAutoReset,
+          label: 'Reset ke AUTO',
+          child: GestureDetector(
+            key: resetKey,
+            behavior: HitTestBehavior.opaque,
+            onTap: showAutoReset
+                ? () {
+                    HapticFeedback.lightImpact();
+                    onAutoReset();
+                  }
+                : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 36),
+              child: Center(
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 140),
+                  opacity: showAutoReset ? 1.0 : 0.45,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: showAutoReset
+                          ? CameraThemeTokens.accent.withValues(alpha: 0.16)
+                          : CameraThemeTokens.controlBg,
+                      borderRadius:
+                          BorderRadius.circular(CameraThemeTokens.rSmall),
+                      border: Border.all(
+                        color: showAutoReset
+                            ? CameraThemeTokens.accent
+                            : CameraThemeTokens.border,
+                      ),
+                    ),
+                    child: Text(
+                      'AUTO',
+                      style: TextStyle(
+                        fontFamily: 'Courier',
+                        color: showAutoReset
+                            ? CameraThemeTokens.accent
+                            : CameraThemeTokens.textMuted,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -636,41 +659,57 @@ class _ProLockPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        decoration: BoxDecoration(
-          color: isLocked ? const Color(0x33E09F3E) : const Color(0xFF1E1D1A),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: isLocked ? const Color(0xFFE09F3E) : const Color(0xFF393630),
-            width: isLocked ? 1.2 : 1.0,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isLocked ? Icons.lock : Icons.lock_open,
-              size: 10,
-              color:
-                  isLocked ? const Color(0xFFE09F3E) : const Color(0xFF8C867C),
-            ),
-            const SizedBox(width: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Courier',
+    return Semantics(
+      button: true,
+      toggled: isLocked,
+      label: '$label Lock',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 36),
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+              decoration: BoxDecoration(
                 color: isLocked
-                    ? const Color(0xFFE09F3E)
-                    : const Color(0xFFCCC6BC),
-                fontSize: 9.5,
-                fontWeight: FontWeight.w900,
+                    ? CameraThemeTokens.accent.withValues(alpha: 0.2)
+                    : CameraThemeTokens.controlBg,
+                borderRadius: BorderRadius.circular(CameraThemeTokens.rSmall),
+                border: Border.all(
+                  color: isLocked
+                      ? CameraThemeTokens.accent
+                      : const Color(0xFF393630),
+                  width: isLocked ? 1.2 : 1.0,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isLocked ? Icons.lock : Icons.lock_open,
+                    size: 11,
+                    color: isLocked
+                        ? CameraThemeTokens.accent
+                        : CameraThemeTokens.textMuted,
+                  ),
+                  const SizedBox(width: 2),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: 'Courier',
+                      color: isLocked
+                          ? CameraThemeTokens.accent
+                          : CameraThemeTokens.textSecondary,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
