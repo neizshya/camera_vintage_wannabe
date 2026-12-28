@@ -78,11 +78,21 @@ class MainActivity : FlutterActivity() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeManualCameraId: String? = null
     private var manualAfActive = false
     private var manualFocusDiopters = 0.0f
     private var manualAeActive = false
     private var manualIso = 100
     private var manualExposureNs = 8_000_000L
+
+    private fun clearManualStateIfCameraChanged(cameraId: String) {
+        if (activeManualCameraId != null && activeManualCameraId != cameraId) {
+            manualAfActive = false
+            manualFocusDiopters = 0.0f
+            manualAeActive = false
+        }
+        activeManualCameraId = cameraId
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -278,6 +288,8 @@ class MainActivity : FlutterActivity() {
             val capturedMillis = (args["capturedAtMillis"] as? Number)?.toLong()
                 ?: System.currentTimeMillis()
             val rawSourcePath = args["rawSourcePath"] as? String
+            val exposureBias = (args["exposureBias"] as? Number)?.toDouble() ?: 0.0
+            val manualShutterSec = (args["manualShutterSec"] as? Number)?.toDouble()
 
             val dateStr = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
                 .format(Date(capturedMillis))
@@ -307,7 +319,16 @@ class MainActivity : FlutterActivity() {
             )
             exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, iso.toString())
 
-            if (!rawSourcePath.isNullOrEmpty() && File(rawSourcePath).exists()) {
+            exif.setAttribute(
+                ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+                "${(exposureBias * 100.0).roundToInt()}/100"
+            )
+            if (manualShutterSec != null && manualShutterSec > 0.0) {
+                exif.setAttribute(
+                    ExifInterface.TAG_EXPOSURE_TIME,
+                    manualShutterSec.toString()
+                )
+            } else if (!rawSourcePath.isNullOrEmpty() && File(rawSourcePath).exists()) {
                 try {
                     val rawExif = ExifInterface(rawSourcePath)
                     val expTime = rawExif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
@@ -493,6 +514,7 @@ class MainActivity : FlutterActivity() {
 
     private fun setManualFocus(cameraId: String, position: Double): Boolean {
         val pair = getCameraCharacteristics(cameraId) ?: return false
+        clearManualStateIfCameraChanged(pair.first)
         val minFocusDist = pair.second.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         if (minFocusDist <= 0f) return false
 
@@ -504,6 +526,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun resetAutoFocus(cameraId: String): Boolean {
+        clearManualStateIfCameraChanged(cameraId)
         manualAfActive = false
         manualFocusDiopters = 0.0f
         return applyCombinedManualOptions(cameraId)
@@ -511,6 +534,7 @@ class MainActivity : FlutterActivity() {
 
     private fun setManualExposure(cameraId: String, iso: Double, durationSec: Double): Boolean {
         val pair = getCameraCharacteristics(cameraId) ?: return false
+        clearManualStateIfCameraChanged(pair.first)
         val chars = pair.second
         val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: return false
         val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: return false
@@ -527,6 +551,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun resetAutoExposure(cameraId: String): Boolean {
+        clearManualStateIfCameraChanged(cameraId)
         manualAeActive = false
         return applyCombinedManualOptions(cameraId)
     }
@@ -898,9 +923,14 @@ class MainActivity : FlutterActivity() {
                         exportResult: ExportResult,
                         exportException: ExportException
                     ) {
+                        android.util.Log.w(
+                            "VintageCamera",
+                            "Media3 vintage video render failed, saving raw clip: ${exportException.message}",
+                            exportException
+                        )
                         if (!replied) {
                             replied = true
-                            // Graceful fallback to raw video so recording never fails.
+                            // Graceful fallback to raw video so recording is not lost.
                             mainHandler.post { result.success(sourcePath) }
                         }
                     }

@@ -17,6 +17,7 @@ class LensZoomArcDial extends StatefulWidget {
     required this.maxZoom,
     required this.defaultLensZoom,
     required this.effectiveFocalLengthMm,
+    this.baseLensFocalLengthMm,
     required this.onZoomChanged,
   });
 
@@ -25,6 +26,7 @@ class LensZoomArcDial extends StatefulWidget {
   final double maxZoom;
   final double defaultLensZoom;
   final int effectiveFocalLengthMm;
+  final double? baseLensFocalLengthMm;
   final ValueChanged<double> onZoomChanged;
 
   @override
@@ -76,9 +78,10 @@ class _LensZoomArcDialState extends State<LensZoomArcDial>
 
   int _effectiveMmForZoom(double zoom) {
     final baseZoom = widget.defaultLensZoom > 0 ? widget.defaultLensZoom : 1.0;
-    final baseMm = widget.currentZoom > 0
-        ? widget.effectiveFocalLengthMm * (baseZoom / widget.currentZoom)
-        : widget.effectiveFocalLengthMm.toDouble();
+    final baseMm = widget.baseLensFocalLengthMm ??
+        (widget.currentZoom > 0
+            ? widget.effectiveFocalLengthMm * (baseZoom / widget.currentZoom)
+            : widget.effectiveFocalLengthMm.toDouble());
     return (baseMm * (zoom / baseZoom)).round().clamp(8, 2000);
   }
 
@@ -392,8 +395,8 @@ class _LensZoomArcDialState extends State<LensZoomArcDial>
                       onTap: isZoomedAway ? _handleResetZoom : null,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
+                          horizontal: 10,
+                          vertical: 6,
                         ),
                         child: Text(
                           isZoomedAway ? '$zoomLabel · RESET' : zoomLabel,
@@ -539,7 +542,7 @@ class _ZoomArcPainter extends CustomPainter {
             color: isNearNeedle
                 ? const Color(0xFFE09F3E)
                 : const Color(0xFFC7C1B6),
-            fontSize: 9.0,
+            fontSize: 9.5,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -583,9 +586,16 @@ class _ZoomArcPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ZoomArcPainter oldDelegate) {
-    return oldDelegate.normalizedZoom != normalizedZoom ||
+    if (oldDelegate.normalizedZoom != normalizedZoom ||
         oldDelegate.minZoom != minZoom ||
         oldDelegate.maxZoom != maxZoom ||
-        oldDelegate.majorStops.length != majorStops.length;
+        oldDelegate.arcSpanRad != arcSpanRad ||
+        oldDelegate.majorStops.length != majorStops.length) {
+      return true;
+    }
+    for (var i = 0; i < majorStops.length; i++) {
+      if (oldDelegate.majorStops[i] != majorStops[i]) return true;
+    }
+    return false;
   }
 }

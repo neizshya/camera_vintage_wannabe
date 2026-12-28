@@ -112,6 +112,10 @@ void main() {
         lens: any(named: 'lens'),
         film: any(named: 'film'),
         capturedAt: any(named: 'capturedAt'),
+        effectiveFocalLengthMm: any(named: 'effectiveFocalLengthMm'),
+        exposureBias: any(named: 'exposureBias'),
+        manualIso: any(named: 'manualIso'),
+        manualShutterSec: any(named: 'manualShutterSec'),
       ),
     ).thenAnswer((_) async {});
   });
@@ -280,6 +284,10 @@ void main() {
             lens: VintagePresets.canonEos300.defaultLens,
             film: VintagePresets.eos300Gold,
             capturedAt: DateTime(2026, 12, 17, 18, 45),
+            effectiveFocalLengthMm: VintagePresets.canonEos300.defaultLens.focalLengthMm.round(),
+            exposureBias: 0.0,
+            manualIso: null,
+            manualShutterSec: null,
           ),
         ).called(1);
         verify(() => galleryService.saveImage('/tmp/vintage_1.jpg')).called(1);

@@ -188,3 +188,7 @@ final class GalleryAssetsRemoved extends CameraEvent {
   @override
   List<Object?> get props => [assetIds];
 }
+
+final class LastCapturedPhotoCleared extends CameraEvent {
+  const LastCapturedPhotoCleared();
+}

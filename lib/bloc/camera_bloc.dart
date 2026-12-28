@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:camera/camera.dart';
@@ -58,6 +59,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<GalleryRefreshed>(_onGalleryRefreshed);
     on<GalleryAssetRemoved>(_onGalleryAssetRemoved);
     on<GalleryAssetsRemoved>(_onGalleryAssetsRemoved);
+    on<LastCapturedPhotoCleared>(_onLastCapturedPhotoCleared);
   }
 
   final CameraService _cameraService;
@@ -125,19 +127,24 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     CameraState target,
     Emitter<CameraState> emit, {
     List<AssetEntity>? galleryAssets,
+    bool preserveCurrentZoom = false,
   }) async {
     try {
+      final desiredZoom =
+          preserveCurrentZoom ? target.currentZoom : target.selectedLens.zoomLevel;
       await _cameraService.initialize(
-        initialZoom: target.selectedLens.zoomLevel,
+        initialZoom: desiredZoom,
         initialFlashMode: target.flashMode,
         enableAudio: target.isVideoMode,
         resolutionPreset: _resolutionForState(target),
         fps: target.isVideoMode ? target.videoFps.hardwareCaptureFps : null,
       );
+      if (isClosed) return;
       final minEv = _cameraService.minExposureOffset;
       final maxEv = _cameraService.maxExposureOffset;
       final clampedEv = target.exposureOffset.clamp(minEv, maxEv).toDouble();
       final caps = await _cameraService.getManualCapabilities();
+      if (isClosed) return;
       if (target.isProMode) {
         if (target.isManualExposure && caps.supportsManualExposure) {
           await _cameraService.setManualExposure(
@@ -159,12 +166,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           await _cameraService.setFocusLocked(true);
         }
       }
+      if (isClosed) return;
       final minZoom = _cameraService.minZoomLevel;
       final maxZoom = _cameraService.maxZoomLevel > minZoom
           ? _cameraService.maxZoomLevel
           : minZoom;
-      final clampedZoom =
-          target.selectedLens.zoomLevel.clamp(minZoom, maxZoom).toDouble();
+      final clampedZoom = desiredZoom.clamp(minZoom, maxZoom).toDouble();
       emit(
         target.copyWith(
           status: CameraStatus.ready,
@@ -195,6 +202,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         ),
       );
     } on CameraUnavailableException catch (e) {
+      if (isClosed) return;
       emit(
         target.copyWith(
           status: CameraStatus.unavailable,
@@ -203,6 +211,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         ),
       );
     } catch (e) {
+      if (isClosed) return;
       emit(
         target.copyWith(
           status: CameraStatus.error,
@@ -221,8 +230,11 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     // Open the hardware camera immediately so gallery/location permission sheets
     // never block or interrupt AVCaptureSession startup on iOS.
     await _initializeHardwareForState(state, emit);
+    if (isClosed) return;
     await _metadataService.initializeLocation();
+    if (isClosed) return;
     final recentPhotos = await _safeLoadGallery();
+    if (isClosed) return;
     if (recentPhotos.isNotEmpty) {
       emit(state.copyWith(galleryAssets: recentPhotos));
     }
@@ -238,9 +250,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     } else {
       emit(state.copyWith(status: CameraStatus.loading, clearError: true));
       await Future<void>.delayed(const Duration(milliseconds: 30));
-      await _initializeHardwareForState(state, emit);
+      if (isClosed) return;
+      await _initializeHardwareForState(state, emit, preserveCurrentZoom: true);
     }
+    if (isClosed) return;
     final recentPhotos = await _safeLoadGallery();
+    if (isClosed) return;
     if (recentPhotos.isNotEmpty) {
       emit(state.copyWith(galleryAssets: recentPhotos));
     }
@@ -315,7 +330,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
     if (state.isVideoMode && _cameraService.isInitialized) {
       await Future<void>.delayed(const Duration(milliseconds: 30));
-      await _initializeHardwareForState(nextState, emit);
+      if (isClosed) return;
+      await _initializeHardwareForState(
+        nextState,
+        emit,
+        preserveCurrentZoom: true,
+      );
     }
   }
 
@@ -340,7 +360,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
     if (state.isVideoMode && _cameraService.isInitialized) {
       await Future<void>.delayed(const Duration(milliseconds: 30));
-      await _initializeHardwareForState(nextState, emit);
+      if (isClosed) return;
+      await _initializeHardwareForState(
+        nextState,
+        emit,
+        preserveCurrentZoom: true,
+      );
     }
   }
 
@@ -584,7 +609,11 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         resolutionPreset: _resolutionForState(state),
         fps: state.isVideoMode ? state.videoFps.hardwareCaptureFps : null,
       );
+      if (isClosed) return;
+      await _cameraService.resetAutoFocus();
+      await _cameraService.resetAutoExposure();
       final caps = await _cameraService.getManualCapabilities();
+      if (isClosed) return;
       final minZoom = _cameraService.minZoomLevel;
       final maxZoom = _cameraService.maxZoomLevel > minZoom
           ? _cameraService.maxZoomLevel
@@ -661,6 +690,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     final caps = _cameraService.isInitialized
         ? await _cameraService.getManualCapabilities()
         : null;
+    if (isClosed) return;
     emit(
       state.copyWith(
         status: nextStatus,
@@ -922,9 +952,11 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (!state.canCapture || !_cameraService.isInitialized) return;
 
     emit(state.copyWith(status: CameraStatus.capturing, clearError: true));
+    String? rawPath;
+    final previousPath = state.lastCapturedPhoto?.filePath;
     try {
       final capturedAt = _clock();
-      final rawPath = await _cameraService.takePicture();
+      rawPath = await _cameraService.takePicture();
       final renderedPath = await _imageProcessor.processFile(
         sourcePath: rawPath,
         filter: state.activeFilter,
@@ -937,9 +969,19 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         lens: state.selectedLens,
         film: state.selectedFilm,
         capturedAt: capturedAt,
+        effectiveFocalLengthMm: state.effectiveFocalLengthMm,
+        exposureBias: state.isManualExposure ? 0.0 : state.exposureOffset,
+        manualIso: state.isManualExposure ? state.manualIso.round() : null,
+        manualShutterSec:
+            state.isManualExposure ? state.manualShutterSec : null,
       );
       await _galleryService.saveImage(renderedPath);
+      _tryDeleteFile(rawPath);
+      if (previousPath != null && previousPath != renderedPath) {
+        _tryDeleteFile(previousPath);
+      }
 
+      if (isClosed) return;
       final photo = CapturedPhoto(
         filePath: renderedPath,
         cameraName: state.selectedCamera.name,
@@ -962,9 +1004,13 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       // unlocks immediately after saving.
       add(const GalleryRefreshed());
     } catch (e) {
+      if (rawPath != null) _tryDeleteFile(rawPath);
+      if (isClosed) return;
       emit(
         state.copyWith(
-          status: CameraStatus.error,
+          status: _cameraService.isInitialized
+              ? CameraStatus.ready
+              : CameraStatus.error,
           errorMessage: 'Gagal memproses atau menyimpan foto: $e',
         ),
       );
@@ -981,6 +1027,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       if (!state.canCapture) return;
       try {
         await _cameraService.startVideoRecording();
+        if (isClosed) return;
         emit(
           state.copyWith(
             status: CameraStatus.recording,
@@ -989,9 +1036,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           ),
         );
       } catch (e) {
+        if (isClosed) return;
         emit(
           state.copyWith(
-            status: CameraStatus.error,
+            status: _cameraService.isInitialized
+                ? CameraStatus.ready
+                : CameraStatus.error,
             errorMessage: 'Gagal mulai merekam video: $e',
           ),
         );
@@ -999,7 +1049,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       return;
     }
 
-    // Stop recording, apply native GPU CoreImage vintage video filter, and auto-save!
+    // Stop recording, apply native GPU vintage video filter, and auto-save!
     emit(
       state.copyWith(
         status: CameraStatus.processingVideo,
@@ -1007,9 +1057,11 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         clearError: true,
       ),
     );
+    String? rawVideoPath;
+    final previousPath = state.lastCapturedPhoto?.filePath;
     try {
       final recordedAt = _clock();
-      final rawVideoPath = await _cameraService.stopVideoRecording();
+      rawVideoPath = await _cameraService.stopVideoRecording();
       final renderedPath = await _videoProcessor.processVideo(
         sourcePath: rawVideoPath,
         filter: state.activeFilter,
@@ -1021,8 +1073,14 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         recordedAt: recordedAt,
       );
       await _galleryService.saveVideo(renderedPath);
-      final updatedGallery = await _safeLoadGallery();
+      if (renderedPath != rawVideoPath) {
+        _tryDeleteFile(rawVideoPath);
+      }
+      if (previousPath != null && previousPath != renderedPath) {
+        _tryDeleteFile(previousPath);
+      }
 
+      if (isClosed) return;
       final clip = CapturedPhoto(
         filePath: renderedPath,
         cameraName: state.selectedCamera.name,
@@ -1037,16 +1095,20 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         state.copyWith(
           status: CameraStatus.saved,
           lastCapturedPhoto: clip,
-          galleryAssets: updatedGallery,
           shotCount: state.shotCount + 1,
           clearRecordingStart: true,
           clearError: true,
         ),
       );
+      add(const GalleryRefreshed());
     } catch (e) {
+      if (rawVideoPath != null) _tryDeleteFile(rawVideoPath);
+      if (isClosed) return;
       emit(
         state.copyWith(
-          status: CameraStatus.error,
+          status: _cameraService.isInitialized
+              ? CameraStatus.ready
+              : CameraStatus.error,
           clearRecordingStart: true,
           errorMessage: 'Gagal memproses atau menyimpan video: $e',
         ),
@@ -1059,6 +1121,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     Emitter<CameraState> emit,
   ) async {
     final recentPhotos = await _safeLoadGallery();
+    if (isClosed) return;
     emit(state.copyWith(galleryAssets: recentPhotos));
   }
 
@@ -1083,6 +1146,13 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     emit(state.copyWith(galleryAssets: updated));
   }
 
+  void _onLastCapturedPhotoCleared(
+    LastCapturedPhotoCleared event,
+    Emitter<CameraState> emit,
+  ) {
+    emit(state.copyWith(clearLastCapturedPhoto: true));
+  }
+
   Future<void> _onGalleryOpened(
     GalleryOpened event,
     Emitter<CameraState> emit,
@@ -1090,11 +1160,23 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     try {
       await _galleryService.openGallery();
     } catch (e) {
+      if (isClosed) return;
       emit(
         state.copyWith(
           errorMessage: 'Tidak dapat membuka Galeri Photos: $e',
         ),
       );
+    }
+  }
+
+  static void _tryDeleteFile(String path) {
+    try {
+      final file = File(path);
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (_) {
+      // Best-effort temp cleanup.
     }
   }
 

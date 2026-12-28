@@ -34,6 +34,10 @@ class MetadataService {
     required CameraLens lens,
     required FilmStock film,
     required DateTime capturedAt,
+    int? effectiveFocalLengthMm,
+    double exposureBias = 0.0,
+    int? manualIso,
+    double? manualShutterSec,
   }) async {
     try {
       await _channel.invokeMethod<bool>('embedExifMetadata', <String, Object>{
@@ -43,11 +47,13 @@ class MetadataService {
         'cameraModel': camera.name,
         'lensMake': lens.make ?? camera.make,
         'lensModel': lens.name,
-        'focalLengthMm': lens.focalLengthMm,
+        'focalLengthMm': (effectiveFocalLengthMm ?? lens.focalLengthMm).toDouble(),
         'apertureFNumber': lens.aperture,
-        'iso': film.iso,
+        'iso': manualIso ?? film.iso,
         'filmName': film.name,
         'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
+        'exposureBias': exposureBias,
+        'manualShutterSec': ?manualShutterSec,
       });
     } on MissingPluginException {
       // No-op in unit tests or non-iOS environments.

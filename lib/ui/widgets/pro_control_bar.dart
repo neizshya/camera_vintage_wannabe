@@ -70,7 +70,6 @@ class ProControlBar extends StatefulWidget {
   final VoidCallback onManualExposureReset;
 
   static String formatShutter(double sec) {
-    if (sec >= 0.95) return '${sec.toStringAsFixed(1)}s';
     if (sec >= 0.3) return '${sec.toStringAsFixed(1)}s';
     final denom = (1.0 / sec).round().clamp(2, 8000);
     return '1/$denom';
@@ -577,7 +576,7 @@ class _SliderRow extends StatelessWidget {
                   }
                 : null,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 36),
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               child: Center(
                 child: AnimatedOpacity(
                   duration: const Duration(milliseconds: 140),
@@ -667,7 +666,7 @@ class _ProLockPill extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 36),
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           child: Center(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),

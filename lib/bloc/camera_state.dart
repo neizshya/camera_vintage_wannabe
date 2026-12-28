@@ -283,6 +283,7 @@ class CameraState extends Equatable {
     double? minShutterSec,
     double? maxShutterSec,
     CapturedPhoto? lastCapturedPhoto,
+    bool clearLastCapturedPhoto = false,
     List<AssetEntity>? galleryAssets,
     int? shotCount,
     DateTime? recordingStartedAt,
@@ -321,7 +322,9 @@ class CameraState extends Equatable {
       maxIso: maxIso ?? this.maxIso,
       minShutterSec: minShutterSec ?? this.minShutterSec,
       maxShutterSec: maxShutterSec ?? this.maxShutterSec,
-      lastCapturedPhoto: lastCapturedPhoto ?? this.lastCapturedPhoto,
+      lastCapturedPhoto: clearLastCapturedPhoto
+          ? null
+          : (lastCapturedPhoto ?? this.lastCapturedPhoto),
       galleryAssets: galleryAssets ?? this.galleryAssets,
       shotCount: shotCount ?? this.shotCount,
       recordingStartedAt: clearRecordingStart

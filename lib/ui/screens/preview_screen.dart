@@ -17,6 +17,7 @@ class PreviewScreen extends StatefulWidget {
     required this.onOpenGallery,
     this.onDeleteAsset,
     this.onDeleteAssets,
+    this.onClearLastCaptured,
     this.latestCapturedPhoto,
     this.initialIndex = 0,
   });
@@ -26,6 +27,7 @@ class PreviewScreen extends StatefulWidget {
   final VoidCallback onOpenGallery;
   final Future<bool> Function(String assetId)? onDeleteAsset;
   final Future<List<String>> Function(List<String> assetIds)? onDeleteAssets;
+  final VoidCallback? onClearLastCaptured;
   final int initialIndex;
 
   @override
@@ -37,6 +39,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   late final ScrollController _stripController;
   late List<AssetEntity> _assets;
   CapturedPhoto? _fallbackMedia;
+  bool _fallbackFileExists = false;
   late int _currentIndex;
   bool _isDeleting = false;
   bool _isSelectionMode = false;
@@ -53,12 +56,20 @@ class _PreviewScreenState extends State<PreviewScreen> {
   /// or Add-Only permissions), so it stays pinned as slide 1 / N.
   bool get _prependFallback {
     final fb = _fallbackMedia;
-    if (fb == null) return false;
-    if (!File(fb.filePath).existsSync()) return false;
+    if (fb == null || !_fallbackFileExists) return false;
     if (_assets.isEmpty) return true;
     return fb.capturedAt.isAfter(
       _assets.first.createDateTime.add(const Duration(seconds: 3)),
     );
+  }
+
+  bool get _firstAssetMatchesFallback {
+    final fb = _fallbackMedia;
+    if (fb == null || _assets.isEmpty) return false;
+    final first = _assets.first;
+    final sameType = first.type == (fb.isVideo ? AssetType.video : AssetType.image);
+    if (!sameType) return false;
+    return first.createDateTime.difference(fb.capturedAt).abs().inSeconds <= 10;
   }
 
   int get _itemCount => (_prependFallback ? 1 : 0) + _assets.length;
@@ -81,6 +92,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
     super.initState();
     _assets = List<AssetEntity>.from(widget.galleryAssets);
     _fallbackMedia = widget.latestCapturedPhoto;
+    _fallbackFileExists = _fallbackMedia != null &&
+        File(_fallbackMedia!.filePath).existsSync();
     _currentIndex = widget.initialIndex.clamp(
       0,
       _itemCount > 0 ? _itemCount - 1 : 0,
@@ -120,6 +133,21 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
+  void _scrollStripToIndex(int index) {
+    if (!_stripController.hasClients) return;
+    const itemExtent = 56.0;
+    final viewport = _stripController.position.viewportDimension;
+    final target = (index * itemExtent - viewport / 2 + itemExtent / 2).clamp(
+      0.0,
+      _stripController.position.maxScrollExtent,
+    );
+    _stripController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   void _jumpToPage(int index) {
     setState(() => _currentIndex = index);
     _pageController.animateToPage(
@@ -127,6 +155,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
     );
+    _scrollStripToIndex(index);
   }
 
   void _enterSelectionMode({String? initialAssetId}) {
@@ -198,23 +227,35 @@ class _PreviewScreenState extends State<PreviewScreen> {
           _fullResCache.remove(id);
           _thumbCache.remove(id);
         }
+        final hadPinnedFallback = _prependFallback;
         final firstAssetDeleted =
             _assets.isNotEmpty && deletedSet.contains(_assets.first.id);
+        final firstAssetMatchedFallback = _firstAssetMatchesFallback;
+        var clearedFallback = false;
         setState(() {
           _assets.removeWhere((a) => deletedSet.contains(a.id));
-          if (firstAssetDeleted) {
+          if (!hadPinnedFallback &&
+              firstAssetDeleted &&
+              firstAssetMatchedFallback) {
             _fallbackMedia = null;
+            _fallbackFileExists = false;
+            clearedFallback = true;
           }
           _selectedIds.removeAll(deletedSet);
           _isSelectionMode = false;
-          if (_assets.isEmpty) {
+          final nextCount = _itemCount;
+          if (nextCount == 0) {
             _currentIndex = 0;
-          } else if (_currentIndex >= _assets.length) {
-            _currentIndex = _assets.length - 1;
+          } else if (_currentIndex >= nextCount) {
+            _currentIndex = nextCount - 1;
           }
         });
-        if (_assets.isNotEmpty && _pageController.hasClients) {
+        if (clearedFallback) {
+          widget.onClearLastCaptured?.call();
+        }
+        if (_itemCount > 0 && _pageController.hasClients) {
           _pageController.jumpToPage(_currentIndex);
+          _scrollStripToIndex(_currentIndex);
         }
         _showStatusToast('${deletedIds.length} item dihapus dari Photos');
       }
@@ -249,12 +290,16 @@ class _PreviewScreenState extends State<PreviewScreen> {
           _fullResCache.remove(target.id);
           _thumbCache.remove(target.id);
           final assetIdx = _prependFallback ? _currentIndex - 1 : _currentIndex;
+          final shouldClearFallback = !_prependFallback &&
+              _currentIndex == 0 &&
+              _firstAssetMatchesFallback;
           setState(() {
             if (assetIdx >= 0 && assetIdx < _assets.length) {
               _assets.removeAt(assetIdx);
             }
-            if (!_prependFallback && _currentIndex == 0) {
+            if (shouldClearFallback) {
               _fallbackMedia = null;
+              _fallbackFileExists = false;
             }
             final nextCount = _itemCount;
             if (nextCount == 0) {
@@ -263,8 +308,12 @@ class _PreviewScreenState extends State<PreviewScreen> {
               _currentIndex = nextCount - 1;
             }
           });
+          if (shouldClearFallback) {
+            widget.onClearLastCaptured?.call();
+          }
           if (_itemCount > 0 && _pageController.hasClients) {
             _pageController.jumpToPage(_currentIndex);
+            _scrollStripToIndex(_currentIndex);
           }
           _showStatusToast(
             isVideo ? 'Video dihapus dari Photos' : 'Foto dihapus dari Photos',
@@ -326,7 +375,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
       } catch (_) {}
     }
     if (!mounted) return;
-    setState(() => _fallbackMedia = null);
+    setState(() {
+      _fallbackMedia = null;
+      _fallbackFileExists = false;
+    });
+    widget.onClearLastCaptured?.call();
     _showStatusToast(localMedia.isVideo ? 'Video dihapus' : 'Foto dihapus');
   }
 
@@ -366,7 +419,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final isCurrentVideo = currentAsset != null
         ? currentAsset.type == AssetType.video
         : (_fallbackMedia?.isVideo ?? false);
-    final showGearBadge = _currentIndex == 0 && _fallbackMedia != null;
+    final showGearBadge = _currentIndex == 0 &&
+        _fallbackMedia != null &&
+        (_prependFallback || _firstAssetMatchesFallback);
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0D0C),
@@ -520,6 +575,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       itemCount: _itemCount,
                       onPageChanged: (index) {
                         setState(() => _currentIndex = index);
+                        _scrollStripToIndex(index);
                       },
                       itemBuilder: (context, index) {
                         final asset = _assetForPage(index);
@@ -781,7 +837,6 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   Widget _buildLocalImagePage(CapturedPhoto photo) {
-    final file = File(photo.filePath);
     return Padding(
       padding: const EdgeInsets.all(12),
       child: InteractiveViewer(
@@ -790,9 +845,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
         child: Center(
           child: ClipRRect(
             borderRadius: BorderRadius.circular(6),
-            child: file.existsSync()
+            child: _fallbackFileExists
                 ? Image.file(
-                    file,
+                    File(photo.filePath),
                     fit: BoxFit.contain,
                     filterQuality: FilterQuality.high,
                   )
@@ -1096,6 +1151,11 @@ class _VideoFilePlayerState extends State<_VideoFilePlayer> {
       );
     }
 
+    final rawRatio = _controller.value.aspectRatio;
+    final safeRatio = (rawRatio.isFinite && rawRatio > 0.05)
+        ? rawRatio
+        : (9 / 16);
+
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Center(
@@ -1104,7 +1164,7 @@ class _VideoFilePlayerState extends State<_VideoFilePlayer> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: AspectRatio(
-              aspectRatio: _controller.value.aspectRatio,
+              aspectRatio: safeRatio,
               child: Stack(
                 alignment: Alignment.center,
                 children: [

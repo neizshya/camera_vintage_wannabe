@@ -440,6 +440,8 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let iso = (args["iso"] as? Int) ?? 400
     let filmName = (args["filmName"] as? String) ?? "35mm Film"
     let rawSourcePath = args["rawSourcePath"] as? String
+    let exposureBias = (args["exposureBias"] as? Double) ?? 0.0
+    let manualShutterSec = args["manualShutterSec"] as? Double
 
     let capturedDate: Date
     if let millis = args["capturedAtMillis"] as? Int64 {
@@ -451,7 +453,9 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     }
 
     var exposureTime: Double = 1.0 / 125.0
-    if let rawPath = rawSourcePath,
+    if let manualShutter = manualShutterSec, manualShutter > 0 {
+      exposureTime = manualShutter
+    } else if let rawPath = rawSourcePath,
        let rawSource = CGImageSourceCreateWithURL(URL(fileURLWithPath: rawPath) as CFURL, nil),
        let rawProps = CGImageSourceCopyPropertiesAtIndex(rawSource, 0, nil) as? [CFString: Any],
        let rawExif = rawProps[kCGImagePropertyExifDictionary] as? [CFString: Any],
@@ -486,7 +490,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       kCGImagePropertyExifFocalLenIn35mmFilm: Int(focalLengthMm.rounded()),
       kCGImagePropertyExifFNumber: apertureFNumber,
       kCGImagePropertyExifISOSpeedRatings: [iso],
-      kCGImagePropertyExifExposureBiasValue: 0.0,
+      kCGImagePropertyExifExposureBiasValue: exposureBias,
       kCGImagePropertyExifExposureTime: exposureTime,
       kCGImagePropertyExifColorSpace: 1,
       kCGImagePropertyExifUserComment: caption,

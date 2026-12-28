@@ -101,8 +101,7 @@ class _CameraScreenState extends State<CameraScreen>
                   previous.status != CameraStatus.processingVideo) ||
               (current.status == CameraStatus.saved &&
                   previous.lastCapturedPhoto != current.lastCapturedPhoto) ||
-              (current.status == CameraStatus.error &&
-                  current.errorMessage != null &&
+              (current.errorMessage != null &&
                   current.errorMessage != previous.errorMessage),
           listener: (context, state) {
             if (state.status == CameraStatus.capturing ||
@@ -112,7 +111,8 @@ class _CameraScreenState extends State<CameraScreen>
             }
 
             if (state.status == CameraStatus.saved &&
-                state.lastCapturedPhoto != null) {
+                state.lastCapturedPhoto != null &&
+                state.errorMessage == null) {
               HapticFeedback.mediumImpact();
               final isVideo = state.lastCapturedPhoto!.isVideo;
               if (!isVideo && state.selectedCamera.hasPolaroidFrame) {
@@ -123,8 +123,7 @@ class _CameraScreenState extends State<CameraScreen>
                     ? 'VIDEO ${state.videoResolution.label} ${state.videoFps.label}FPS TERSIMPAN'
                     : 'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${state.selectedFilm.name} TERSIMPAN',
               );
-            } else if (state.status == CameraStatus.error &&
-                state.errorMessage != null) {
+            } else if (state.errorMessage != null) {
               final messenger = ScaffoldMessenger.of(context);
               messenger.hideCurrentSnackBar();
               messenger.showSnackBar(
@@ -194,6 +193,8 @@ class _CameraScreenState extends State<CameraScreen>
                               defaultLensZoom: state.selectedLens.zoomLevel,
                               effectiveFocalLengthMm:
                                   state.effectiveFocalLengthMm,
+                              baseLensFocalLengthMm:
+                                  state.selectedLens.focalLengthMm,
                               onZoomChanged: (zoom) =>
                                   bloc.add(ZoomLevelChanged(zoom)),
                             ),
@@ -230,7 +231,7 @@ class _CameraScreenState extends State<CameraScreen>
     final expCount = (state.shotCount + 1).toString().padLeft(2, '0');
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 9, 12, 9),
+      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -245,7 +246,7 @@ class _CameraScreenState extends State<CameraScreen>
         children: [
           Expanded(
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0xFF181F19),
                 borderRadius: BorderRadius.circular(6),
@@ -341,7 +342,7 @@ class _CameraScreenState extends State<CameraScreen>
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           _MetallicSwitchButton(
             key: const ValueKey('pro_mode_toggle_button'),
             tooltip: 'Pro Mode (EV, ISO, SS, MF)',
@@ -432,7 +433,7 @@ class _CameraScreenState extends State<CameraScreen>
     final bloc = context.read<CameraBloc>();
 
     return Container(
-      padding: const EdgeInsets.only(top: 10, bottom: 12),
+      padding: const EdgeInsets.only(top: 3, bottom: 12),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -447,7 +448,7 @@ class _CameraScreenState extends State<CameraScreen>
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildModeAndVideoFormatStrip(context, state),
-          const SizedBox(height: 8),
+          const SizedBox(height: 2),
           GearSelectorBar(
             availableCameras: state.availableCameras,
             availableFilms: state.availableFilms,
@@ -605,140 +606,167 @@ class _CameraScreenState extends State<CameraScreen>
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Row(
         children: [
-          // PHOTO | VIDEO physical toggle
-          Container(
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0E0D0C),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFF2F2C28)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _ModePill(
-                  key: const ValueKey('mode_photo_button'),
-                  label: 'PHOTO',
-                  isSelected: !state.isVideoMode,
-                  onTap: state.isRecording
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          bloc.add(const CaptureModeChanged(CaptureMode.photo));
-                        },
-                ),
-                _ModePill(
-                  key: const ValueKey('mode_video_button'),
-                  label: 'VIDEO',
-                  isSelected: state.isVideoMode,
-                  accentColor: const Color(0xFFD93829),
-                  onTap: state.isRecording
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          bloc.add(const CaptureModeChanged(CaptureMode.video));
-                        },
-                ),
-              ],
-            ),
-          ),
-          const Spacer(),
-          // Resolution (1080p / 4K) & FPS (24 / 30 / 60) controls in Video mode
-          if (state.isVideoMode)
-            Opacity(
-              opacity: state.isRecording ? 0.45 : 1.0,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Resolution pill (tap to switch 1080p <-> 4K)
-                  GestureDetector(
-                    key: const ValueKey('video_resolution_button'),
-                    onTap: state.isRecording
-                        ? null
-                        : () {
-                            HapticFeedback.selectionClick();
-                            final next =
-                                state.videoResolution == VideoResolution.hd1080
-                                    ? VideoResolution.uhd4k
-                                    : VideoResolution.hd1080;
-                            bloc.add(VideoResolutionSelected(next));
-                          },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF23211D),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: state.videoResolution == VideoResolution.uhd4k
-                              ? const Color(0xFFE09F3E)
-                              : const Color(0xFF3E3A34),
-                        ),
-                      ),
-                      child: Text(
-                        state.videoResolution.label,
-                        style: TextStyle(
-                          fontFamily: 'Courier',
-                          color: state.videoResolution == VideoResolution.uhd4k
-                              ? const Color(0xFFE09F3E)
-                              : const Color(0xFFEAE4D8),
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  // FPS segmented selector (24 | 30 | 60)
-                  Container(
-                    padding: const EdgeInsets.all(2),
+          // Compact PHOTO | VIDEO visual track (~28px) with full 44px vertical hit targets.
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              Positioned.fill(
+                child: Align(
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: double.infinity,
+                    height: 30,
                     decoration: BoxDecoration(
                       color: const Color(0xFF0E0D0C),
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(8),
                       border: Border.all(color: const Color(0xFF2F2C28)),
                     ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ModePill(
+                      key: const ValueKey('mode_photo_button'),
+                      label: 'PHOTO',
+                      isSelected: !state.isVideoMode,
+                      onTap: state.isRecording
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              bloc.add(
+                                const CaptureModeChanged(CaptureMode.photo),
+                              );
+                            },
+                    ),
+                    _ModePill(
+                      key: const ValueKey('mode_video_button'),
+                      label: 'VIDEO',
+                      isSelected: state.isVideoMode,
+                      accentColor: const Color(0xFFD93829),
+                      onTap: state.isRecording
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              bloc.add(
+                                const CaptureModeChanged(CaptureMode.video),
+                              );
+                            },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 8),
+          // Resolution (1080p / 4K) & FPS (24 / 30 / 60) controls in Video mode
+          if (state.isVideoMode)
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Opacity(
+                    opacity: state.isRecording ? 0.45 : 1.0,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final fps in VideoFps.values)
-                          GestureDetector(
-                            key: ValueKey('video_fps_${fps.value}'),
-                            onTap: state.isRecording
-                                ? null
-                                : () {
-                                    HapticFeedback.selectionClick();
-                                    bloc.add(VideoFpsSelected(fps));
-                                  },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 3,
+                        // Resolution pill (tap to switch 1080p <-> 4K)
+                        GestureDetector(
+                          key: const ValueKey('video_resolution_button'),
+                          onTap: state.isRecording
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  final next =
+                                      state.videoResolution == VideoResolution.hd1080
+                                          ? VideoResolution.uhd4k
+                                          : VideoResolution.hd1080;
+                                  bloc.add(VideoResolutionSelected(next));
+                                },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF23211D),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: state.videoResolution == VideoResolution.uhd4k
+                                    ? const Color(0xFFE09F3E)
+                                    : const Color(0xFF3E3A34),
                               ),
-                              decoration: BoxDecoration(
-                                color: state.videoFps == fps
-                                    ? const Color(0xFF35312B)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                fps.label,
-                                style: TextStyle(
-                                  fontFamily: 'Courier',
-                                  color: state.videoFps == fps
-                                      ? const Color(0xFFE09F3E)
-                                      : const Color(0xFF7D7870),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                            ),
+                            child: Text(
+                              state.videoResolution.label,
+                              style: TextStyle(
+                                fontFamily: 'Courier',
+                                color: state.videoResolution == VideoResolution.uhd4k
+                                    ? const Color(0xFFE09F3E)
+                                    : const Color(0xFFEAE4D8),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
                           ),
+                        ),
+                        const SizedBox(width: 6),
+                        // FPS segmented selector (24 | 30 | 60)
+                        Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0E0D0C),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFF2F2C28)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final fps in VideoFps.values)
+                                GestureDetector(
+                                  key: ValueKey('video_fps_${fps.value}'),
+                                  onTap: state.isRecording
+                                      ? null
+                                      : () {
+                                          HapticFeedback.selectionClick();
+                                          bloc.add(VideoFpsSelected(fps));
+                                        },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: state.videoFps == fps
+                                          ? const Color(0xFF35312B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      fps.label,
+                                      style: TextStyle(
+                                        fontFamily: 'Courier',
+                                        color: state.videoFps == fps
+                                            ? const Color(0xFFE09F3E)
+                                            : const Color(0xFF7D7870),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
         ],
@@ -867,6 +895,8 @@ class _CameraScreenState extends State<CameraScreen>
           onOpenGallery: () => bloc.add(const GalleryOpened()),
           onDeleteAsset: bloc.deleteGalleryAsset,
           onDeleteAssets: bloc.deleteGalleryAssets,
+          onClearLastCaptured: () =>
+              bloc.add(const LastCapturedPhotoCleared()),
         ),
       ),
     );
@@ -898,32 +928,35 @@ class _ModePill extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 34, minWidth: 48),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? accentColor.withValues(alpha: 0.22)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(CameraThemeTokens.rSmall),
-              border: Border.all(
-                color: isSelected ? accentColor : Colors.transparent,
-                width: 1,
-              ),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Courier',
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              height: 26,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              decoration: BoxDecoration(
                 color: isSelected
-                    ? CameraThemeTokens.textPrimary
-                    : CameraThemeTokens.textMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.8,
+                    ? accentColor.withValues(alpha: 0.22)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: isSelected ? accentColor : Colors.transparent,
+                  width: 1,
+                ),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Courier',
+                  color: isSelected
+                      ? CameraThemeTokens.textPrimary
+                      : CameraThemeTokens.textMuted,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.8,
+                ),
               ),
             ),
           ),
@@ -1017,19 +1050,32 @@ class _GalleryThumbButton extends StatefulWidget {
 class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
   Future<Uint8List?>? _thumbFuture;
   String? _loadedAssetId;
+  bool _fallbackExists = false;
 
   @override
   void initState() {
     super.initState();
+    _syncFallbackExists();
     _syncThumbFuture();
   }
 
   @override
   void didUpdateWidget(covariant _GalleryThumbButton oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.fallbackFilePath != widget.fallbackFilePath) {
+      _syncFallbackExists();
+    }
     if (oldWidget.latestAsset?.id != widget.latestAsset?.id) {
       _syncThumbFuture();
     }
+  }
+
+  void _syncFallbackExists() {
+    final path = widget.fallbackFilePath;
+    _fallbackExists = path != null &&
+        !path.endsWith('.mov') &&
+        !path.endsWith('.mp4') &&
+        File(path).existsSync();
   }
 
   void _syncThumbFuture() {
@@ -1115,11 +1161,7 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
   }
 
   bool get _preferCapturedFallback {
-    final path = widget.fallbackFilePath;
-    if (path == null || path.endsWith('.mov') || path.endsWith('.mp4')) {
-      return false;
-    }
-    if (!File(path).existsSync()) return false;
+    if (!_fallbackExists) return false;
     final asset = widget.latestAsset;
     if (asset == null) return true;
     final capturedAt = widget.latestCapturedAt;
@@ -1154,10 +1196,7 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
 
   Widget _buildFallbackContent() {
     final path = widget.fallbackFilePath;
-    if (path != null &&
-        File(path).existsSync() &&
-        !path.endsWith('.mov') &&
-        !path.endsWith('.mp4')) {
+    if (_fallbackExists && path != null) {
       return Image.file(File(path), fit: BoxFit.cover);
     }
     return const ColoredBox(

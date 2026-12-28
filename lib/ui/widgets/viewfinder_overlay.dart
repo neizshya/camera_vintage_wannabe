@@ -70,11 +70,13 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
   Timer? _focusTimer;
   Timer? _recTimer;
   Timer? _grainTimer;
+  Timer? _osdClockTimer;
 
   @override
   void initState() {
     super.initState();
     _syncRecTimer();
+    _syncOsdClockTimer();
   }
 
   @override
@@ -92,6 +94,10 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         oldWidget.filter.grainIntensity != widget.filter.grainIntensity) {
       _syncGrainTimer();
     }
+    if (oldWidget.filter.useSonyOsd != widget.filter.useSonyOsd ||
+        oldWidget.filter.usePanasonicOsd != widget.filter.usePanasonicOsd) {
+      _syncOsdClockTimer();
+    }
   }
 
   @override
@@ -100,7 +106,23 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     _focusTimer?.cancel();
     _recTimer?.cancel();
     _grainTimer?.cancel();
+    _osdClockTimer?.cancel();
     super.dispose();
+  }
+
+  void _syncOsdClockTimer() {
+    final needsClock =
+        widget.filter.useSonyOsd || widget.filter.usePanasonicOsd;
+    if (needsClock) {
+      _osdClockTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    } else {
+      _osdClockTimer?.cancel();
+      _osdClockTimer = null;
+    }
   }
 
   @override
@@ -620,8 +642,13 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       widget.isManualFocus ||
                       widget.exposureOffset.abs() >= 0.05)
                     Positioned(
-                      left: 10,
-                      bottom: widget.isZoomDialOpen ? 102 : 10,
+                      left: filter.super8FilmEffects ? 34 : 10,
+                      bottom: widget.isZoomDialOpen
+                          ? 102
+                          : (((filter.useSonyOsd || filter.usePanasonicOsd) &&
+                                  filter.showDateStamp)
+                              ? 50
+                              : 10),
                       child: IgnorePointer(
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -731,13 +758,14 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     final elapsed = widget.recordingStartedAt != null
         ? DateTime.now().difference(widget.recordingStartedAt!)
         : Duration.zero;
-    final mins = elapsed.inMinutes.toString().padLeft(2, '0');
+    final hours = elapsed.inHours;
+    final mins = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
     final secs = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
 
     return Positioned(
-      top: 12,
-      left: 14,
-      right: 14,
+      top: widget.filter.super8FilmEffects ? 18 : 12,
+      left: widget.filter.super8FilmEffects ? 34 : 14,
+      right: widget.filter.super8FilmEffects ? 18 : 14,
       child: IgnorePointer(
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -765,7 +793,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'REC $mins:$secs',
+                    hours > 0 ? 'REC $hours:$mins:$secs' : 'REC $mins:$secs',
                     style: const TextStyle(
                       fontFamily: 'Courier',
                       color: Colors.white,
@@ -909,7 +937,8 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     final elapsed = (isRec && widget.recordingStartedAt != null)
         ? DateTime.now().difference(widget.recordingStartedAt!)
         : Duration.zero;
-    final mins = elapsed.inMinutes.toString().padLeft(2, '0');
+    final hours = elapsed.inHours;
+    final mins = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
     final secs = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
 
     const pixelShadow = <Shadow>[
@@ -922,148 +951,164 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topLeft,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+            Flexible(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topLeft,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  isRec ? '● REC' : 'STBY',
+                                  style: TextStyle(
+                                    fontFamily: 'Courier',
+                                    color: isRec
+                                        ? (_recDotVisible
+                                            ? const Color(0xFFFF453A)
+                                            : const Color(0x66FF453A))
+                                        : const Color(0xFF6EE7B7),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.0,
+                                    shadows: pixelShadow,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'SP  Hi8',
+                                  style: TextStyle(
+                                    fontFamily: 'Courier',
+                                    color: Color(0xFFF3F6EF),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.8,
+                                    shadows: pixelShadow,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
                             Text(
-                              isRec ? '● REC' : 'STBY',
-                              style: TextStyle(
+                              '$hours:$mins:$secs',
+                              style: const TextStyle(
                                 fontFamily: 'Courier',
-                                color: isRec
-                                    ? (_recDotVisible
-                                        ? const Color(0xFFFF453A)
-                                        : const Color(0x66FF453A))
-                                    : const Color(0xFF6EE7B7),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFF3F6EF),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
                                 letterSpacing: 1.0,
                                 shadows: pixelShadow,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'SP  Hi8',
-                              style: TextStyle(
-                                fontFamily: 'Courier',
-                                color: Color(0xFFF3F6EF),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.8,
-                                shadows: pixelShadow,
-                              ),
-                            ),
                           ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '0:$mins:$secs',
-                          style: const TextStyle(
-                            fontFamily: 'Courier',
-                            color: Color(0xFFF3F6EF),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.0,
-                            shadows: pixelShadow,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topRight,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topRight,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(1.5),
-                              decoration: BoxDecoration(
-                                border: Border.all(
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(1.5),
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: const Color(0xFFF3F6EF),
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (var i = 0; i < 4; i++)
+                                        Container(
+                                          width: 4,
+                                          height: 7,
+                                          margin: EdgeInsets.only(
+                                            right: i < 3 ? 1.5 : 0,
+                                          ),
+                                          color: const Color(0xFF6EE7B7),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  width: 2,
+                                  height: 4,
                                   color: const Color(0xFFF3F6EF),
-                                  width: 1.2,
+                                ),
+                                const SizedBox(width: 5),
+                                const Text(
+                                  '90MIN',
+                                  style: TextStyle(
+                                    fontFamily: 'Courier',
+                                    color: Color(0xFFF3F6EF),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    shadows: pixelShadow,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (widget.videoFormatLabel != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                widget.videoFormatLabel!,
+                                style: const TextStyle(
+                                  fontFamily: 'Courier',
+                                  color: Color(0xFF6EE7B7),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  shadows: pixelShadow,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  for (var i = 0; i < 4; i++)
-                                    Container(
-                                      width: 4,
-                                      height: 7,
-                                      margin:
-                                          EdgeInsets.only(right: i < 3 ? 1.5 : 0),
-                                      color: const Color(0xFF6EE7B7),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              width: 2,
-                              height: 4,
-                              color: const Color(0xFFF3F6EF),
-                            ),
-                            const SizedBox(width: 5),
-                            const Text(
-                              '90MIN',
-                              style: TextStyle(
-                                fontFamily: 'Courier',
-                                color: Color(0xFFF3F6EF),
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                shadows: pixelShadow,
-                              ),
-                            ),
+                            ],
                           ],
                         ),
-                        if (widget.videoFormatLabel != null) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            widget.videoFormatLabel!,
-                            style: const TextStyle(
-                              fontFamily: 'Courier',
-                              color: Color(0xFF6EE7B7),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              shadows: pixelShadow,
-                            ),
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
             if (widget.filter.showDateStamp)
-              Align(
-                alignment: Alignment.bottomLeft,
-                child: Text(
-                  '$monthStr $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
-                  style: const TextStyle(
-                    fontFamily: 'Courier',
-                    color: Color(0xFFF3F6EF),
-                    fontSize: 12.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.0,
-                    shadows: pixelShadow,
+              Flexible(
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 120),
+                    opacity: widget.isZoomDialOpen ? 0.0 : 1.0,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.bottomLeft,
+                      child: Text(
+                        '$monthStr $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
+                        style: const TextStyle(
+                          fontFamily: 'Courier',
+                          color: Color(0xFFF3F6EF),
+                          fontSize: 12.5,
+                          height: 1.2,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                          shadows: pixelShadow,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1102,84 +1147,95 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          isRec ? '● REC' : 'PAUSE',
-                          style: TextStyle(
-                            fontFamily: 'Courier',
-                            color: isRec
-                                ? (_recDotVisible
-                                    ? const Color(0xFFFF3B30)
-                                    : const Color(0x66FF3B30))
-                                : const Color(0xFFFFF3B0),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.0,
-                            shadows: outlineShadows,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '$tapeSpeed  VHS-C',
-                          style: const TextStyle(
-                            fontFamily: 'Courier',
-                            color: Color(0xFFFFF3B0),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.8,
-                            shadows: outlineShadows,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (widget.videoFormatLabel != null) ...[
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.topRight,
-                      child: Text(
-                        widget.videoFormatLabel!,
-                        style: const TextStyle(
-                          fontFamily: 'Courier',
-                          color: Colors.white,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w900,
-                          shadows: outlineShadows,
+            Flexible(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              isRec ? '● REC' : 'PAUSE',
+                              style: TextStyle(
+                                fontFamily: 'Courier',
+                                color: isRec
+                                    ? (_recDotVisible
+                                        ? const Color(0xFFFF3B30)
+                                        : const Color(0x66FF3B30))
+                                    : const Color(0xFFFFF3B0),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.0,
+                                shadows: outlineShadows,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$tapeSpeed  VHS-C',
+                              style: const TextStyle(
+                                fontFamily: 'Courier',
+                                color: Color(0xFFFFF3B0),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.8,
+                                shadows: outlineShadows,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ],
+                    if (widget.videoFormatLabel != null) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.topRight,
+                          child: Text(
+                            widget.videoFormatLabel!,
+                            style: const TextStyle(
+                              fontFamily: 'Courier',
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w900,
+                              shadows: outlineShadows,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
             if (widget.filter.showDateStamp)
-              Align(
-                alignment: Alignment.bottomLeft,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
+              Flexible(
+                child: Align(
                   alignment: Alignment.bottomLeft,
-                  child: Text(
-                    '$monthStr. $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
-                    style: const TextStyle(
-                      fontFamily: 'Courier',
-                      color: Color(0xFFFFF3B0),
-                      fontSize: 13,
-                      height: 1.2,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.1,
-                      shadows: outlineShadows,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 120),
+                    opacity: widget.isZoomDialOpen ? 0.0 : 1.0,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.bottomLeft,
+                      child: Text(
+                        '$monthStr. $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
+                        style: const TextStyle(
+                          fontFamily: 'Courier',
+                          color: Color(0xFFFFF3B0),
+                          fontSize: 13,
+                          height: 1.2,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.1,
+                          shadows: outlineShadows,
+                        ),
+                      ),
                     ),
                   ),
                 ),
