@@ -24,7 +24,9 @@ class ImageProcessor {
     'com.neizshya.vintagecamera/metadata',
   );
 
-  static const int _maxLongEdge = 2880;
+  // Android CPU fallback cap (~12MP full-res without OOM on 50MP+ sensors).
+  // On iOS, native Metal GPU CoreImage renders at FULL native sensor resolution (including 48MP!).
+  static const int _maxLongEdge = 4096;
   static const int _jpegQuality = 95;
   static const int _lutSize = 17;
 
@@ -36,6 +38,64 @@ class ImageProcessor {
     final tempDir = await getTemporaryDirectory();
     final timestamp = capturedAt.millisecondsSinceEpoch;
     final outputPath = '${tempDir.path}/vintage_$timestamp.jpg';
+
+    // Fast path on iOS: full-resolution (12MP / 24MP / 48MP) Metal GPU CoreImage pipeline
+    // with zero raw RGBA disk round-trip and exact 17x17x17 3D LUT parity.
+    if (Platform.isIOS) {
+      try {
+        final year = (capturedAt.year % 100).toString().padLeft(2, '0');
+        final month = capturedAt.month.toString().padLeft(2, '0');
+        final day = capturedAt.day.toString().padLeft(2, '0');
+        final cubeRgba = buildColorCubeRgba(filter);
+        final rendered = await _nativeChannel.invokeMapMethod<String, dynamic>(
+          'renderVintagePhoto',
+          <String, Object>{
+            'sourcePath': sourcePath,
+            'outputPath': outputPath,
+            'lutData': cubeRgba.buffer.asUint8List(),
+            'lutSize': _lutSize,
+            'quality': _jpegQuality / 100.0,
+            'portraitAspectRatio': filter.portraitAspectRatio,
+            'softness': filter.softness,
+            'ortonGlowStrength': filter.ortonGlowStrength,
+            'clarityBoost': filter.clarityBoost,
+            'centerWeightedSharpness': filter.centerWeightedSharpness,
+            'smearyCornerStrength': filter.smearyCornerStrength,
+            'holgaSweetSpotOptics': filter.holgaSweetSpotOptics,
+            'chromaticAberration': filter.chromaticAberration,
+            'barrelDistortion': filter.barrelDistortion,
+            'halationStrength': filter.halationStrength,
+            'halationColorValue': filter.halationColorValue,
+            'sicFlareStrength': filter.sicFlareStrength,
+            'directFlashStrength': filter.directFlashStrength,
+            'vignetteIntensity': filter.vignetteIntensity,
+            'tunnelVignette': filter.tunnelVignette,
+            'lightLeakIntensity': filter.lightLeakIntensity,
+            'verticalDoorLightLeak': filter.verticalDoorLightLeak,
+            'curvedBarrelLightLeak': filter.curvedBarrelLightLeak,
+            'polaroidChemistryArtifacts': filter.polaroidChemistryArtifacts,
+            'grainIntensity': filter.grainIntensity,
+            'shadowTintValue': filter.shadowTintValue,
+            'shadowLift': filter.shadowLift,
+            'showDateStamp': filter.showDateStamp,
+            'dateStampText': "'$year $month $day",
+            'dateStampColorValue': filter.dateStampColorValue,
+            'roughFilmMaskBorder': filter.roughFilmMaskBorder,
+            'hasPolaroidFrame': filter.hasPolaroidFrame,
+            'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
+          },
+        );
+        final renderedPath = rendered?['outputPath'] as String?;
+        if (renderedPath != null && renderedPath.isNotEmpty) {
+          return renderedPath;
+        }
+      } on MissingPluginException {
+        // Fall through to native decode/encode or pure-Dart fallback in tests.
+      } on PlatformException {
+        // Fall through to fallback pipeline if CoreImage encounters an edge case.
+      }
+    }
+
     final rawInPath = '${tempDir.path}/vintage_in_$timestamp.rgba';
     final rawOutPath = '${tempDir.path}/vintage_out_$timestamp.rgba';
 
@@ -913,6 +973,31 @@ class ImageProcessor {
       lut[i] = mapped.clamp(0.0, 1.0) * 255.0;
     }
     return lut;
+  }
+
+  /// Builds a 17x17x17 RGBA float32 3D Color Cube ordered for Apple CoreImage
+  /// `CIColorCubeWithColorSpace` (R fastest, then G, then B, normalized 0.0–1.0).
+  static Float32List buildColorCubeRgba(FilterConfig filter) {
+    const n = _lutSize;
+    final rgbCube = _buildColorGradingCube(filter);
+    final rgba = Float32List(n * n * n * 4);
+    const inv255 = 1.0 / 255.0;
+    const strideR = n * n * 3;
+    const strideG = n * 3;
+
+    var dst = 0;
+    for (var ib = 0; ib < n; ib++) {
+      for (var ig = 0; ig < n; ig++) {
+        for (var ir = 0; ir < n; ir++) {
+          final src = ir * strideR + ig * strideG + ib * 3;
+          rgba[dst++] = (rgbCube[src] * inv255).clamp(0.0, 1.0);
+          rgba[dst++] = (rgbCube[src + 1] * inv255).clamp(0.0, 1.0);
+          rgba[dst++] = (rgbCube[src + 2] * inv255).clamp(0.0, 1.0);
+          rgba[dst++] = 1.0;
+        }
+      }
+    }
+    return rgba;
   }
 
   /// Precomputes a compact 17x17x17 3D Color Grading LUT (~59 KB, L1-cache friendly)

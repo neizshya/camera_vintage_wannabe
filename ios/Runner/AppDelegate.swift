@@ -34,6 +34,15 @@ import UIKit
 private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
   private let locationManager = CLLocationManager()
   private var latestLocation: CLLocation?
+  private lazy var photoGpuContext: CIContext = {
+    let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return CIContext(options: [
+      .workingColorSpace: cs,
+      .outputColorSpace: cs,
+      .useSoftwareRenderer: false,
+      .cacheIntermediates: false,
+    ])
+  }()
 
   override init() {
     super.init()
@@ -56,6 +65,15 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       }
       let success = embedMetadata(filePath: filePath, args: args)
       result(success)
+
+    case "renderVintagePhoto":
+      guard let args = call.arguments as? [String: Any],
+            let sourcePath = args["sourcePath"] as? String,
+            let outputPath = args["outputPath"] as? String else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing photo paths", details: nil))
+        return
+      }
+      renderVintagePhoto(sourcePath: sourcePath, outputPath: outputPath, args: args, result: result)
 
     case "renderVintageVideo":
       guard let args = call.arguments as? [String: Any],
@@ -197,6 +215,29 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let curDur = CMTimeGetSeconds(device.exposureDuration)
     let curLens = Double(device.lensPosition)
 
+    var activeMaxW = 0
+    var activeMaxH = 0
+    var deviceMaxW = 0
+    var deviceMaxH = 0
+    if #available(iOS 16.0, *) {
+      if let bestActive = format.supportedMaxPhotoDimensions.max(by: {
+        Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
+      }) {
+        activeMaxW = Int(bestActive.width)
+        activeMaxH = Int(bestActive.height)
+      }
+      for fmt in device.formats {
+        if let best = fmt.supportedMaxPhotoDimensions.max(by: {
+          Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
+        }) {
+          if Int64(best.width) * Int64(best.height) > Int64(deviceMaxW) * Int64(deviceMaxH) {
+            deviceMaxW = Int(best.width)
+            deviceMaxH = Int(best.height)
+          }
+        }
+      }
+    }
+
     return [
       "supportsManualFocus": device.isLockingFocusWithCustomLensPositionSupported,
       "supportsManualExposure": device.isExposureModeSupported(.custom),
@@ -207,6 +248,10 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       "currentIso": curIso.isFinite ? max(minIso, min(maxIso, curIso)) : 100.0,
       "currentExposureDurationSec": curDur.isFinite ? max(safeMinDur, min(safeMaxDur, curDur)) : (1.0 / 125.0),
       "currentLensPosition": curLens.isFinite ? max(0.0, min(1.0, curLens)) : 0.5,
+      "activeMaxPhotoWidth": activeMaxW,
+      "activeMaxPhotoHeight": activeMaxH,
+      "deviceMaxPhotoWidth": deviceMaxW,
+      "deviceMaxPhotoHeight": deviceMaxH,
     ]
   }
 
@@ -278,6 +323,657 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     } catch {
       return false
     }
+  }
+
+  // MARK: - Full-Resolution GPU Analog Photo Renderer (CoreImage + Metal, 48MP-ready)
+
+  private func renderVintagePhoto(
+    sourcePath: String,
+    outputPath: String,
+    args: [String: Any],
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self = self else { return }
+      autoreleasepool {
+        let sourceURL = URL(fileURLWithPath: sourcePath)
+        let outputURL = URL(fileURLWithPath: outputPath)
+        try? FileManager.default.removeItem(at: outputURL)
+
+        guard let rawImage = CIImage(contentsOf: sourceURL, options: [.applyOrientationProperty: true]) else {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "DECODE_FAILED", message: "Cannot load source photo", details: nil))
+          }
+          return
+        }
+
+        let portraitAspectRatio = (args["portraitAspectRatio"] as? Double) ?? (2.0 / 3.0)
+        let quality = max(0.5, min(1.0, (args["quality"] as? Double) ?? 0.95))
+        let lutSize = (args["lutSize"] as? Int) ?? 17
+        let lutTyped = args["lutData"] as? FlutterStandardTypedData
+        let lutData = lutTyped?.data
+
+        let softness = (args["softness"] as? Double) ?? 0.0
+        let ortonGlowStrength = (args["ortonGlowStrength"] as? Double) ?? 0.0
+        let clarityBoost = (args["clarityBoost"] as? Double) ?? 0.0
+        let centerWeightedSharpness = (args["centerWeightedSharpness"] as? Bool) ?? false
+        let smearyCornerStrength = (args["smearyCornerStrength"] as? Double) ?? 0.0
+        let holgaSweetSpotOptics = (args["holgaSweetSpotOptics"] as? Bool) ?? false
+        let chromaticAberration = (args["chromaticAberration"] as? Double) ?? 0.0
+        let barrelDistortion = (args["barrelDistortion"] as? Double) ?? 0.0
+        let halationStrength = (args["halationStrength"] as? Double) ?? 0.0
+        let halationColorValue = (args["halationColorValue"] as? Int) ?? 0xFFFF3A1A
+        let sicFlareStrength = (args["sicFlareStrength"] as? Double) ?? 0.0
+        let directFlashStrength = (args["directFlashStrength"] as? Double) ?? 0.0
+        let vignetteIntensity = (args["vignetteIntensity"] as? Double) ?? 0.0
+        let tunnelVignette = (args["tunnelVignette"] as? Bool) ?? false
+        let lightLeakIntensity = (args["lightLeakIntensity"] as? Double) ?? 0.0
+        let verticalDoorLightLeak = (args["verticalDoorLightLeak"] as? Bool) ?? false
+        let curvedBarrelLightLeak = (args["curvedBarrelLightLeak"] as? Bool) ?? false
+        let polaroidChemistryArtifacts = (args["polaroidChemistryArtifacts"] as? Bool) ?? false
+        let grainIntensity = (args["grainIntensity"] as? Double) ?? 0.0
+        let shadowTintValue = (args["shadowTintValue"] as? Int) ?? 0xFF1F1B16
+        let shadowLift = (args["shadowLift"] as? Double) ?? 0.0
+        let showDateStamp = (args["showDateStamp"] as? Bool) ?? false
+        let dateStampText = (args["dateStampText"] as? String) ?? ""
+        let dateStampColorValue = (args["dateStampColorValue"] as? Int) ?? 0xFFFF5A1F
+        let roughFilmMaskBorder = (args["roughFilmMaskBorder"] as? Bool) ?? false
+        let hasPolaroidFrame = (args["hasPolaroidFrame"] as? Bool) ?? false
+        let leakSeedMillis = (args["capturedAtMillis"] as? Int64) ?? Int64(Date().timeIntervalSince1970 * 1000)
+
+        // 0. Center-crop to target camera aspect ratio at full native sensor resolution (no downscale!).
+        let srcExt = rawImage.extent
+        let isPortrait = srcExt.height >= srcExt.width
+        let targetRatio = CGFloat(isPortrait ? portraitAspectRatio : (1.0 / portraitAspectRatio))
+        let srcRatio = srcExt.width / max(1.0, srcExt.height)
+        var cropRect = srcExt
+        if abs(srcRatio - targetRatio) >= 0.01 {
+          if srcRatio > targetRatio {
+            let newW = (srcExt.height * targetRatio).rounded()
+            cropRect = CGRect(
+              x: srcExt.midX - newW * 0.5,
+              y: srcExt.minY,
+              width: newW,
+              height: srcExt.height
+            )
+          } else {
+            let newH = (srcExt.width / targetRatio).rounded()
+            cropRect = CGRect(
+              x: srcExt.minX,
+              y: srcExt.midY - newH * 0.5,
+              width: srcExt.width,
+              height: newH
+            )
+          }
+        }
+
+        let outW = max(2.0, cropRect.width.rounded())
+        let outH = max(2.0, cropRect.height.rounded())
+        let outRect = CGRect(x: 0, y: 0, width: outW, height: outH)
+        let scaleRef = max(1.0, max(outW, outH) / 2880.0)
+        let center = CIVector(x: outW * 0.5, y: outH * 0.5)
+        let halfDiag = hypot(outW, outH) * 0.5
+
+        var image = rawImage
+          .cropped(to: cropRect)
+          .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+          .cropped(to: outRect)
+
+        func radialMask(innerR: CGFloat, outerR: CGFloat, innerWhite: Bool) -> CIImage? {
+          guard let grad = CIFilter(name: "CIRadialGradient") else { return nil }
+          grad.setValue(center, forKey: "inputCenter")
+          grad.setValue(innerR, forKey: "inputRadius0")
+          grad.setValue(outerR, forKey: "inputRadius1")
+          grad.setValue(innerWhite ? CIColor.white : CIColor.black, forKey: "inputColor0")
+          grad.setValue(innerWhite ? CIColor.black : CIColor.white, forKey: "inputColor1")
+          return grad.outputImage?.cropped(to: outRect)
+        }
+
+        func applyUnsharp(_ input: CIImage, radius: Double, intensity: Double) -> CIImage {
+          guard let f = CIFilter(name: "CIUnsharpMask") else { return input }
+          f.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+          f.setValue(radius, forKey: kCIInputRadiusKey)
+          f.setValue(intensity, forKey: kCIInputIntensityKey)
+          return f.outputImage?.cropped(to: outRect) ?? input
+        }
+
+        func applyBlur(_ input: CIImage, radius: Double) -> CIImage {
+          guard let f = CIFilter(name: "CIGaussianBlur") else { return input }
+          f.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+          f.setValue(radius, forKey: kCIInputRadiusKey)
+          return f.outputImage?.cropped(to: outRect) ?? input
+        }
+
+        func blendWithMask(fg: CIImage, bg: CIImage, mask: CIImage?) -> CIImage {
+          guard let m = mask, let f = CIFilter(name: "CIBlendWithMask") else { return bg }
+          f.setValue(fg, forKey: kCIInputImageKey)
+          f.setValue(bg, forKey: kCIInputBackgroundImageKey)
+          f.setValue(m, forKey: kCIInputMaskImageKey)
+          return f.outputImage?.cropped(to: outRect) ?? bg
+        }
+
+        // Lens MTF profile (Holga sweet spot / plastic / mju-II / Sonnar / crisp 35mm glass)
+        if holgaSweetSpotOptics {
+          let sharp = applyUnsharp(image, radius: 1.4 * Double(scaleRef), intensity: 0.25)
+          let soft = applyBlur(image, radius: 6.0 * Double(scaleRef))
+          let mask = radialMask(innerR: halfDiag * 0.28, outerR: halfDiag * 0.92, innerWhite: false)
+          image = blendWithMask(fg: soft, bg: sharp, mask: mask)
+        } else if softness > 0.04 && smearyCornerStrength > 0.01 {
+          let softBase = applyBlur(image, radius: max(0.8, softness * 2.6 * Double(scaleRef)))
+          let edgeBlur = applyBlur(softBase, radius: max(1.8, smearyCornerStrength * 5.0 * Double(scaleRef)))
+          let mask = radialMask(innerR: halfDiag * 0.56, outerR: halfDiag * 1.0, innerWhite: false)
+          image = blendWithMask(fg: edgeBlur, bg: softBase, mask: mask)
+        } else if smearyCornerStrength > 0.01 {
+          let sharp = applyUnsharp(image, radius: 1.5 * Double(scaleRef), intensity: 0.36)
+          let cornerBlur = applyBlur(image, radius: max(1.6, smearyCornerStrength * 4.2 * Double(scaleRef)))
+          let mask = radialMask(innerR: halfDiag * 0.62, outerR: halfDiag * 1.02, innerWhite: false)
+          image = blendWithMask(fg: cornerBlur, bg: sharp, mask: mask)
+        } else if centerWeightedSharpness {
+          let sharp = applyUnsharp(image, radius: 1.4 * Double(scaleRef), intensity: 0.30)
+          let softCorner = applyBlur(image, radius: 1.8 * Double(scaleRef))
+          let mask = radialMask(innerR: halfDiag * 0.58, outerR: halfDiag * 1.02, innerWhite: false)
+          image = blendWithMask(fg: softCorner, bg: sharp, mask: mask)
+        } else if softness >= 0.45 {
+          image = applyBlur(image, radius: max(0.7, softness * 2.0 * Double(scaleRef)))
+        } else if clarityBoost > 0.02 {
+          image = applyUnsharp(image, radius: 1.5 * Double(scaleRef), intensity: min(0.85, clarityBoost * 2.2))
+        } else {
+          image = applyUnsharp(image, radius: 1.3 * Double(scaleRef), intensity: 0.28)
+        }
+
+        // Orton / diffusion glow (Polaroid 600 plastic 116mm f/11)
+        if ortonGlowStrength > 0.01,
+           let screen = CIFilter(name: "CIScreenBlendMode"),
+           let alphaMat = CIFilter(name: "CIColorMatrix") {
+          let glow = applyBlur(image, radius: 14.0 * Double(scaleRef))
+          alphaMat.setValue(glow, forKey: kCIInputImageKey)
+          alphaMat.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          alphaMat.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+          alphaMat.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+          alphaMat.setValue(CIVector(x: 0, y: 0, z: 0, w: min(0.32, ortonGlowStrength)), forKey: "inputAVector")
+          if let attenuated = alphaMat.outputImage {
+            screen.setValue(attenuated, forKey: kCIInputImageKey)
+            screen.setValue(image, forKey: kCIInputBackgroundImageKey)
+            image = screen.outputImage?.cropped(to: outRect) ?? image
+          }
+        }
+
+        // STAGE 1: Optical Barrel Distortion & Radial Edge Chromatic Aberration
+        if barrelDistortion > 0.002,
+           let bump = CIFilter(name: "CIBumpDistortion") {
+          bump.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+          bump.setValue(center, forKey: kCIInputCenterKey)
+          bump.setValue(halfDiag * 1.12, forKey: kCIInputRadiusKey)
+          bump.setValue(min(0.60, barrelDistortion * 1.8), forKey: kCIInputScaleKey)
+          image = bump.outputImage?.cropped(to: outRect) ?? image
+        }
+
+        if chromaticAberration > 0.04,
+           let rMat = CIFilter(name: "CIColorMatrix"),
+           let gMat = CIFilter(name: "CIColorMatrix"),
+           let bMat = CIFilter(name: "CIColorMatrix"),
+           let max1 = CIFilter(name: "CIMaximumCompositing"),
+           let max2 = CIFilter(name: "CIMaximumCompositing") {
+          let frac = CGFloat(min(0.0055, chromaticAberration * 0.0022))
+          func radialScale(_ s: CGFloat) -> CIImage {
+            let t = CGAffineTransform(translationX: outW * 0.5, y: outH * 0.5)
+              .scaledBy(x: s, y: s)
+              .translatedBy(x: -outW * 0.5, y: -outH * 0.5)
+            return image.clampedToExtent().transformed(by: t).cropped(to: outRect)
+          }
+          rMat.setValue(radialScale(1.0 + frac), forKey: kCIInputImageKey)
+          rMat.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          rMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
+          rMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+          rMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+
+          gMat.setValue(image, forKey: kCIInputImageKey)
+          gMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          gMat.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+          gMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+          gMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+
+          bMat.setValue(radialScale(1.0 - frac), forKey: kCIInputImageKey)
+          bMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          bMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
+          bMat.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+          bMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+
+          if let rImg = rMat.outputImage, let gImg = gMat.outputImage, let bImg = bMat.outputImage {
+            max1.setValue(rImg, forKey: kCIInputImageKey)
+            max1.setValue(gImg, forKey: kCIInputBackgroundImageKey)
+            if let rg = max1.outputImage {
+              max2.setValue(bImg, forKey: kCIInputImageKey)
+              max2.setValue(rg, forKey: kCIInputBackgroundImageKey)
+              if let caImg = max2.outputImage?.cropped(to: outRect) {
+                let edgeMask = radialMask(innerR: halfDiag * 0.42, outerR: halfDiag * 0.98, innerWhite: false)
+                image = blendWithMask(fg: caImg, bg: image, mask: edgeMask)
+              }
+            }
+          }
+        }
+
+        // STAGE 2: Specular Highlight Halation & Nikon SIC Ghost Flare
+        if (halationStrength > 0.04 || sicFlareStrength > 0.04),
+           let hiExtract = CIFilter(name: "CIColorMatrix") {
+          hiExtract.setValue(image, forKey: kCIInputImageKey)
+          hiExtract.setValue(CIVector(x: 3.85, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          hiExtract.setValue(CIVector(x: 0, y: 3.85, z: 0, w: 0), forKey: "inputGVector")
+          hiExtract.setValue(CIVector(x: 0, y: 0, z: 3.85, w: 0), forKey: "inputBVector")
+          hiExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+          hiExtract.setValue(CIVector(x: -2.85, y: -2.85, z: -2.85, w: 0), forKey: "inputBiasVector")
+
+          if var brights = hiExtract.outputImage?.cropped(to: outRect) {
+            if let clamp = CIFilter(name: "CIColorClamp") {
+              clamp.setValue(brights, forKey: kCIInputImageKey)
+              clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+              clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+              brights = clamp.outputImage?.cropped(to: outRect) ?? brights
+            }
+            let blurredHi = applyBlur(brights, radius: 18.0 * Double(scaleRef))
+            if halationStrength > 0.04,
+               let tint = CIFilter(name: "CIColorMatrix"),
+               let screen = CIFilter(name: "CIScreenBlendMode") {
+              let hr = CGFloat((halationColorValue >> 16) & 0xFF) / 255.0
+              let hg = CGFloat((halationColorValue >> 8) & 0xFF) / 255.0
+              let hb = CGFloat(halationColorValue & 0xFF) / 255.0
+              tint.setValue(blurredHi, forKey: kCIInputImageKey)
+              tint.setValue(CIVector(x: hr, y: 0, z: 0, w: 0), forKey: "inputRVector")
+              tint.setValue(CIVector(x: 0, y: hg, z: 0, w: 0), forKey: "inputGVector")
+              tint.setValue(CIVector(x: 0, y: 0, z: hb, w: 0), forKey: "inputBVector")
+              tint.setValue(CIVector(x: 0, y: 0, z: 0, w: min(0.85, halationStrength * 0.92)), forKey: "inputAVector")
+              if let haloLayer = tint.outputImage {
+                screen.setValue(haloLayer, forKey: kCIInputImageKey)
+                screen.setValue(image, forKey: kCIInputBackgroundImageKey)
+                image = screen.outputImage?.cropped(to: outRect) ?? image
+              }
+            }
+            if sicFlareStrength > 0.04,
+               let tint = CIFilter(name: "CIColorMatrix"),
+               let screen = CIFilter(name: "CIScreenBlendMode") {
+              let flipped = blurredHi
+                .transformed(by: CGAffineTransform(translationX: outW, y: outH).scaledBy(x: -1, y: -1))
+                .cropped(to: outRect)
+              tint.setValue(flipped, forKey: kCIInputImageKey)
+              tint.setValue(CIVector(x: 0.25, y: 0, z: 0, w: 0), forKey: "inputRVector")
+              tint.setValue(CIVector(x: 0, y: 0.72, z: 0, w: 0), forKey: "inputGVector")
+              tint.setValue(CIVector(x: 0, y: 0, z: 0.62, w: 0), forKey: "inputBVector")
+              tint.setValue(CIVector(x: 0, y: 0, z: 0, w: min(0.32, sicFlareStrength * 0.35)), forKey: "inputAVector")
+              if let flareLayer = tint.outputImage {
+                screen.setValue(flareLayer, forKey: kCIInputImageKey)
+                screen.setValue(image, forKey: kCIInputBackgroundImageKey)
+                image = screen.outputImage?.cropped(to: outRect) ?? image
+              }
+            }
+          }
+        }
+
+        // STAGE 3: Exact Fused 17x17x17 3D Color Grading LUT (ColorMatrix + Selective HSL + Tone Curve + Split Toning)
+        if let data = lutData,
+           data.count == lutSize * lutSize * lutSize * 4 * MemoryLayout<Float>.size,
+           let cubeFilter = CIFilter(name: "CIColorCubeWithColorSpace") {
+          let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+          cubeFilter.setValue(lutSize, forKey: "inputCubeDimension")
+          cubeFilter.setValue(data as NSData, forKey: "inputCubeData")
+          cubeFilter.setValue(srgb, forKey: "inputColorSpace")
+          cubeFilter.setValue(image, forKey: kCIInputImageKey)
+          image = cubeFilter.outputImage?.cropped(to: outRect) ?? image
+        }
+
+        // STAGE 4: Direct Flash, Optical/Tunnel Vignette, Light Leaks, & Polaroid Artifacts
+        if directFlashStrength > 0.01 {
+          let isOverpowered = directFlashStrength > 0.85
+          let isMudFlash = shadowLift >= 0.07
+          let centerMask = radialMask(
+            innerR: 0,
+            outerR: halfDiag * (isOverpowered ? 0.56 : 0.62),
+            innerWhite: true
+          )
+          if let boostMat = CIFilter(name: "CIColorMatrix") {
+            let gain = 1.0 + directFlashStrength * (isOverpowered || isMudFlash ? 0.24 : 0.16)
+            boostMat.setValue(image, forKey: kCIInputImageKey)
+            boostMat.setValue(CIVector(x: gain, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            boostMat.setValue(CIVector(x: 0, y: gain, z: 0, w: 0), forKey: "inputGVector")
+            boostMat.setValue(CIVector(x: 0, y: 0, z: gain, w: 0), forKey: "inputBVector")
+            boostMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+            if let boosted = boostMat.outputImage?.cropped(to: outRect) {
+              image = blendWithMask(fg: boosted, bg: image, mask: centerMask)
+            }
+          }
+          let edgeMask = radialMask(
+            innerR: halfDiag * (isOverpowered ? 0.34 : 0.40),
+            outerR: halfDiag * 1.05,
+            innerWhite: false
+          )
+          let dropGain = max(0.22, 1.0 - directFlashStrength * (isOverpowered ? 0.72 : 0.52))
+          if let dropMat = CIFilter(name: "CIColorMatrix") {
+            dropMat.setValue(image, forKey: kCIInputImageKey)
+            dropMat.setValue(CIVector(x: dropGain, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            dropMat.setValue(CIVector(x: 0, y: dropGain, z: 0, w: 0), forKey: "inputGVector")
+            dropMat.setValue(CIVector(x: 0, y: 0, z: dropGain, w: 0), forKey: "inputBVector")
+            dropMat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+            if let darkened = dropMat.outputImage?.cropped(to: outRect) {
+              if isMudFlash {
+                let sColor = self.ciColor(fromArgb: shadowTintValue, alphaOverride: min(0.45, directFlashStrength * 0.38))
+                let mudBg = CIImage(color: sColor).cropped(to: outRect).composited(over: darkened)
+                image = blendWithMask(fg: mudBg, bg: image, mask: edgeMask)
+              } else {
+                image = blendWithMask(fg: darkened, bg: image, mask: edgeMask)
+              }
+            }
+          }
+        }
+
+        if vignetteIntensity > 0.01 {
+          let edgeMult = tunnelVignette ? (holgaSweetSpotOptics ? 1.44 : 1.36) : 0.88
+          let edgeAlpha = min(0.95, vignetteIntensity * edgeMult)
+          let innerFrac: CGFloat = tunnelVignette ? 0.22 : 0.30
+          let outerFrac: CGFloat = tunnelVignette ? (holgaSweetSpotOptics ? 0.90 : 0.96) : 1.08
+          if let grad = CIFilter(name: "CIRadialGradient") {
+            grad.setValue(center, forKey: "inputCenter")
+            grad.setValue(halfDiag * innerFrac, forKey: "inputRadius0")
+            grad.setValue(halfDiag * outerFrac, forKey: "inputRadius1")
+            grad.setValue(CIColor(red: 0, green: 0, blue: 0, alpha: 0), forKey: "inputColor0")
+            grad.setValue(CIColor(red: 0, green: 0, blue: 0, alpha: edgeAlpha), forKey: "inputColor1")
+            if let vig = grad.outputImage?.cropped(to: outRect) {
+              image = vig.composited(over: image).cropped(to: outRect)
+            }
+          }
+        }
+
+        if lightLeakIntensity > 0.01,
+           let leakOverlay = self.makePhotoLightLeakOverlay(
+             targetSize: outRect.size,
+             intensity: lightLeakIntensity,
+             verticalDoor: verticalDoorLightLeak,
+             curvedBarrel: curvedBarrelLightLeak,
+             seedMillis: leakSeedMillis
+           ),
+           let screen = CIFilter(name: "CIScreenBlendMode") {
+          screen.setValue(leakOverlay, forKey: kCIInputImageKey)
+          screen.setValue(image, forKey: kCIInputBackgroundImageKey)
+          image = screen.outputImage?.cropped(to: outRect) ?? image
+        }
+
+        if polaroidChemistryArtifacts,
+           let hazeOverlay = self.makePolaroidHazeOverlay(targetSize: outRect.size) {
+          image = hazeOverlay.composited(over: image).cropped(to: outRect)
+        }
+
+        // STAGE 5: Monochromatic Organic Film Grain (scaled proportionally for 12MP–48MP)
+        if grainIntensity > 0.01,
+           let noiseGen = CIFilter(name: "CIRandomGenerator")?.outputImage,
+           let monoGrain = CIFilter(name: "CIColorMatrix"),
+           let softLight = CIFilter(name: "CISoftLightBlendMode") {
+          let grainScale = max(1.0, min(outW, outH) / 1440.0)
+          let seedX = CGFloat((leakSeedMillis % 997) + 13)
+          let seedY = CGFloat(((leakSeedMillis / 7) % 991) + 29)
+          let scaledNoise = noiseGen
+            .transformed(by: CGAffineTransform(translationX: seedX, y: seedY).scaledBy(x: grainScale, y: grainScale))
+            .cropped(to: outRect)
+          monoGrain.setValue(scaledNoise, forKey: kCIInputImageKey)
+          monoGrain.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputRVector")
+          monoGrain.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputGVector")
+          monoGrain.setValue(CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0), forKey: "inputBVector")
+          monoGrain.setValue(CIVector(x: 0, y: 0, z: 0, w: min(0.28, grainIntensity * 0.44)), forKey: "inputAVector")
+          if let grainLayer = monoGrain.outputImage {
+            softLight.setValue(grainLayer, forKey: kCIInputImageKey)
+            softLight.setValue(image, forKey: kCIInputBackgroundImageKey)
+            image = softLight.outputImage?.cropped(to: outRect) ?? image
+          }
+        }
+
+        // STAGE 6: Retro Quartz Date Stamp, Holga 6x6 Film Gate Mask, & Polaroid 600 Paper Frame
+        if showDateStamp && !dateStampText.isEmpty,
+           let stampOverlay = self.makePhotoDateStampOverlay(
+             targetSize: outRect.size,
+             text: dateStampText,
+             colorValue: dateStampColorValue
+           ) {
+          image = stampOverlay.composited(over: image).cropped(to: outRect)
+        }
+
+        if roughFilmMaskBorder,
+           let maskBorder = self.makeHolgaRoughBorderOverlay(targetSize: outRect.size) {
+          image = maskBorder.composited(over: image).cropped(to: outRect)
+        }
+
+        var finalImage = image
+        if hasPolaroidFrame {
+          let sideBorder = max(14.0, (outW * 0.057).rounded())
+          let topBorder = sideBorder
+          let bottomBorder = max(54.0, (outW * 0.297).rounded())
+          let canvasW = outW + sideBorder * 2.0
+          let canvasH = outH + topBorder + bottomBorder
+          let canvasRect = CGRect(x: 0, y: 0, width: canvasW, height: canvasH)
+          let paper = CIImage(color: CIColor(red: 0.965, green: 0.961, blue: 0.941, alpha: 1.0))
+            .cropped(to: canvasRect)
+          let innerShadowRect = CGRect(
+            x: sideBorder - 2.0,
+            y: bottomBorder - 2.0,
+            width: outW + 4.0,
+            height: outH + 4.0
+          )
+          let innerShadow = CIImage(color: CIColor(red: 0.847, green: 0.835, blue: 0.804, alpha: 1.0))
+            .cropped(to: innerShadowRect)
+          let placed = image
+            .transformed(by: CGAffineTransform(translationX: sideBorder, y: bottomBorder))
+          finalImage = placed
+            .composited(over: innerShadow)
+            .composited(over: paper)
+            .cropped(to: canvasRect)
+        }
+
+        let finalExt = finalImage.extent
+        let outCs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        do {
+          try self.photoGpuContext.writeJPEGRepresentation(
+            of: finalImage,
+            to: outputURL,
+            colorSpace: outCs,
+            options: [
+              CIImageRepresentationOption(
+                rawValue: kCGImageDestinationLossyCompressionQuality as String
+              ): quality,
+            ]
+          )
+          DispatchQueue.main.async {
+            result([
+              "outputPath": outputPath,
+              "width": Int(finalExt.width.rounded()),
+              "height": Int(finalExt.height.rounded()),
+            ])
+          }
+        } catch {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "ENCODE_FAILED", message: error.localizedDescription, details: nil))
+          }
+        }
+      }
+    }
+  }
+
+  private func makePhotoLightLeakOverlay(
+    targetSize: CGSize,
+    intensity: Double,
+    verticalDoor: Bool,
+    curvedBarrel: Bool,
+    seedMillis: Int64
+  ) -> CIImage? {
+    let smallW: CGFloat = 512
+    let smallH = max(256, (smallW * targetSize.height / max(1.0, targetSize.width)).rounded())
+    let smallSize = CGSize(width: smallW, height: smallH)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let uiImage = UIGraphicsImageRenderer(size: smallSize, format: format).image { ctx in
+      let cg = ctx.cgContext
+      let cs = CGColorSpaceCreateDeviceRGB()
+      if verticalDoor {
+        let shift = CGFloat(((Int(seedMillis / 1000) % 7) - 3)) * 0.012
+        let rx = (0.91 + shift) * smallW
+        let lx = (0.05 - shift * 0.6) * smallW
+        let rightColors = [
+          UIColor(red: 1.0, green: 0.24, blue: 0.03, alpha: 0.0).cgColor,
+          UIColor(red: 1.0, green: 0.28, blue: 0.03, alpha: CGFloat(intensity * 0.72)).cgColor,
+          UIColor(red: 1.0, green: 0.60, blue: 0.08, alpha: CGFloat(intensity * 0.85)).cgColor,
+          UIColor(red: 1.0, green: 0.20, blue: 0.02, alpha: 0.0).cgColor,
+        ] as CFArray
+        if let g = CGGradient(colorsSpace: cs, colors: rightColors, locations: [0.0, 0.38, 0.55, 1.0]) {
+          cg.drawLinearGradient(
+            g,
+            start: CGPoint(x: rx - smallW * 0.14, y: smallH * 0.5),
+            end: CGPoint(x: rx + smallW * 0.10, y: smallH * 0.5),
+            options: []
+          )
+        }
+        let leftColors = [
+          UIColor(red: 1.0, green: 0.18, blue: 0.02, alpha: CGFloat(intensity * 0.52)).cgColor,
+          UIColor(red: 1.0, green: 0.22, blue: 0.02, alpha: 0.0).cgColor,
+        ] as CFArray
+        if let g = CGGradient(colorsSpace: cs, colors: leftColors, locations: [0.0, 1.0]) {
+          cg.drawLinearGradient(
+            g,
+            start: CGPoint(x: max(0, lx - smallW * 0.05), y: smallH * 0.5),
+            end: CGPoint(x: lx + smallW * 0.12, y: smallH * 0.5),
+            options: []
+          )
+        }
+      } else if curvedBarrel {
+        let arcCenter = CGPoint(x: smallW * 1.16, y: smallH * 0.50)
+        let r = smallW * 0.36
+        let colors = [
+          UIColor(red: 1.0, green: 0.38, blue: 0.14, alpha: 0.0).cgColor,
+          UIColor(red: 1.0, green: 0.38, blue: 0.14, alpha: CGFloat(intensity * 0.42)).cgColor,
+          UIColor(red: 1.0, green: 0.90, blue: 0.72, alpha: CGFloat(intensity * 0.72)).cgColor,
+          UIColor(red: 1.0, green: 0.38, blue: 0.14, alpha: CGFloat(intensity * 0.36)).cgColor,
+          UIColor(red: 1.0, green: 0.38, blue: 0.14, alpha: 0.0).cgColor,
+        ] as CFArray
+        if let g = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.28, 0.50, 0.72, 1.0]) {
+          cg.drawRadialGradient(
+            g,
+            startCenter: arcCenter,
+            startRadius: r * 0.65,
+            endCenter: arcCenter,
+            endRadius: r * 1.35,
+            options: []
+          )
+        }
+      } else {
+        let colors = [
+          UIColor(red: 1.0, green: 0.35, blue: 0.10, alpha: 0.0).cgColor,
+          UIColor(red: 1.0, green: 0.35, blue: 0.10, alpha: CGFloat(intensity * 0.48)).cgColor,
+          UIColor(red: 1.0, green: 0.66, blue: 0.20, alpha: CGFloat(intensity * 0.62)).cgColor,
+        ] as CFArray
+        if let g = CGGradient(colorsSpace: cs, colors: colors, locations: [0.64, 0.88, 1.0]) {
+          cg.drawLinearGradient(
+            g,
+            start: CGPoint(x: 0, y: smallH * 0.5),
+            end: CGPoint(x: smallW, y: smallH * 0.5),
+            options: []
+          )
+        }
+      }
+    }
+    guard let ci = CIImage(image: uiImage) else { return nil }
+    return ci.transformed(
+      by: CGAffineTransform(
+        scaleX: targetSize.width / smallW,
+        y: targetSize.height / smallH
+      )
+    )
+  }
+
+  private func makePolaroidHazeOverlay(targetSize: CGSize) -> CIImage? {
+    let smallW: CGFloat = 256
+    let smallH = max(256, (smallW * targetSize.height / max(1.0, targetSize.width)).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let uiImage = UIGraphicsImageRenderer(size: CGSize(width: smallW, height: smallH), format: format).image { ctx in
+      let cg = ctx.cgContext
+      let cs = CGColorSpaceCreateDeviceRGB()
+      let colors = [
+        UIColor(red: 0.847, green: 0.918, blue: 0.957, alpha: 0.26).cgColor,
+        UIColor(red: 0.847, green: 0.918, blue: 0.957, alpha: 0.0).cgColor,
+      ] as CFArray
+      if let g = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 1.0]) {
+        cg.drawLinearGradient(
+          g,
+          start: CGPoint(x: 0, y: 0),
+          end: CGPoint(x: 0, y: smallH * 0.26),
+          options: []
+        )
+      }
+    }
+    guard let ci = CIImage(image: uiImage) else { return nil }
+    return ci.transformed(
+      by: CGAffineTransform(scaleX: targetSize.width / smallW, y: targetSize.height / smallH)
+    )
+  }
+
+  private func makeHolgaRoughBorderOverlay(targetSize: CGSize) -> CIImage? {
+    let scale = min(1.0, 1440.0 / max(1.0, max(targetSize.width, targetSize.height)))
+    let w = max(256, (targetSize.width * scale).rounded())
+    let h = max(256, (targetSize.height * scale).rounded())
+    let baseBorder = max(8.0, min(w, h) * 0.032)
+    let cornerRad = baseBorder * 1.6
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let uiImage = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { ctx in
+      let cg = ctx.cgContext
+      let path = UIBezierPath(rect: CGRect(x: 0, y: 0, width: w, height: h))
+      let inner = CGRect(
+        x: baseBorder,
+        y: baseBorder,
+        width: w - baseBorder * 2.0,
+        height: h - baseBorder * 2.0
+      )
+      path.append(UIBezierPath(roundedRect: inner, cornerRadius: cornerRad))
+      path.usesEvenOddFillRule = true
+      cg.addPath(path.cgPath)
+      cg.setFillColor(UIColor(red: 0.04, green: 0.035, blue: 0.043, alpha: 1.0).cgColor)
+      cg.fillPath(using: .evenOdd)
+    }
+    guard let ci = CIImage(image: uiImage) else { return nil }
+    return ci.transformed(by: CGAffineTransform(scaleX: targetSize.width / w, y: targetSize.height / h))
+  }
+
+  private func makePhotoDateStampOverlay(
+    targetSize: CGSize,
+    text: String,
+    colorValue: Int
+  ) -> CIImage? {
+    // Render only the bottom-right corner strip so even 48MP photos allocate < 1 MB for the stamp!
+    let stripW = min(targetSize.width, max(640.0, (targetSize.width * 0.42).rounded()))
+    let stripH = min(targetSize.height, max(200.0, (targetSize.height * 0.14).rounded()))
+    let fontSize = max(24.0, targetSize.width * 0.036)
+    let margin = max(18.0, targetSize.width * 0.05)
+
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = false
+    let uiImage = UIGraphicsImageRenderer(size: CGSize(width: stripW, height: stripH), format: format).image { _ in
+      let r = CGFloat((colorValue >> 16) & 0xFF) / 255.0
+      let g = CGFloat((colorValue >> 8) & 0xFF) / 255.0
+      let b = CGFloat(colorValue & 0xFF) / 255.0
+      let mainColor = UIColor(red: r, green: g, blue: b, alpha: 0.96)
+      let font = UIFont(name: "Courier-Bold", size: fontSize)
+        ?? UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
+      let shadow = NSShadow()
+      shadow.shadowColor = UIColor(red: r, green: g * 0.4, blue: b * 0.25, alpha: 0.90)
+      shadow.shadowBlurRadius = fontSize * 0.26
+      shadow.shadowOffset = .zero
+      let attr = NSAttributedString(
+        string: text,
+        attributes: [.font: font, .foregroundColor: mainColor, .shadow: shadow]
+      )
+      let ts = attr.size()
+      attr.draw(at: CGPoint(x: max(4, stripW - ts.width - margin), y: max(4, stripH - ts.height - margin)))
+    }
+    guard let ci = CIImage(image: uiImage) else { return nil }
+    return ci.transformed(by: CGAffineTransform(translationX: targetSize.width - stripW, y: 0))
   }
 
   // MARK: - Fast Native Hardware JPEG Decode / Encode (RGBA8888)
@@ -797,7 +1493,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       if chromaticAberration > 0.35,
          let purpleExtract = CIFilter(name: "CIColorMatrix"),
          let greenExtract = CIFilter(name: "CIColorMatrix"),
-         let addCombine = CIFilter(name: "CIAdditionCompositing") {
+         let maxCombine = CIFilter(name: "CIMaximumCompositing") {
         let caShift = max(1.5, outW * CGFloat(chromaticAberration * 0.0034))
         purpleExtract.setValue(
           image.clampedToExtent().transformed(by: CGAffineTransform(translationX: caShift, y: 0)),
@@ -819,9 +1515,9 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
 
         if let purpleCh = purpleExtract.outputImage?.cropped(to: outputRect),
            let greenCh = greenExtract.outputImage?.cropped(to: outputRect) {
-          addCombine.setValue(purpleCh, forKey: kCIInputImageKey)
-          addCombine.setValue(greenCh, forKey: kCIInputBackgroundImageKey)
-          if let fringed = addCombine.outputImage?.cropped(to: outputRect) {
+          maxCombine.setValue(purpleCh, forKey: kCIInputImageKey)
+          maxCombine.setValue(greenCh, forKey: kCIInputBackgroundImageKey)
+          if let fringed = maxCombine.outputImage?.cropped(to: outputRect) {
             image = fringed
           }
         }
@@ -872,7 +1568,13 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         hiExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
         hiExtract.setValue(CIVector(x: -3.4, y: -3.4, z: -3.4, w: 0), forKey: "inputBiasVector")
 
-        if let brights = hiExtract.outputImage?.cropped(to: outputRect) {
+        if var brights = hiExtract.outputImage?.cropped(to: outputRect) {
+          if let clamp = CIFilter(name: "CIColorClamp") {
+            clamp.setValue(brights, forKey: kCIInputImageKey)
+            clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+            clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+            brights = clamp.outputImage?.cropped(to: outputRect) ?? brights
+          }
           redBlur.setValue(brights.clampedToExtent(), forKey: kCIInputImageKey)
           redBlur.setValue(max(10.0, Double(outW) * 0.015), forKey: kCIInputRadiusKey)
           if let blurredHalo = redBlur.outputImage?.cropped(to: outputRect) {
@@ -916,7 +1618,13 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         clipExtract.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
         clipExtract.setValue(CIVector(x: -7.1, y: -7.1, z: -7.1, w: 0), forKey: "inputBiasVector")
 
-        if let clipped = clipExtract.outputImage?.cropped(to: outputRect) {
+        if var clipped = clipExtract.outputImage?.cropped(to: outputRect) {
+          if let clamp = CIFilter(name: "CIColorClamp") {
+            clamp.setValue(clipped, forKey: kCIInputImageKey)
+            clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+            clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+            clipped = clamp.outputImage?.cropped(to: outputRect) ?? clipped
+          }
           smearBlur.setValue(clipped.clampedToExtent(), forKey: kCIInputImageKey)
           smearBlur.setValue(Double.pi / 2.0, forKey: kCIInputAngleKey)
           smearBlur.setValue(max(55.0, Double(outH) * 0.18), forKey: kCIInputRadiusKey)
