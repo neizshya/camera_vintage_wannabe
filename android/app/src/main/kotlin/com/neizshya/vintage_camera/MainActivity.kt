@@ -163,6 +163,7 @@ class MainActivity : FlutterActivity() {
                 val apertureFNumber = (args?.get("apertureFNumber") as? Number)?.toDouble() ?: 2.8
                 val focalLengthMm = (args?.get("focalLengthMm") as? Number)?.toDouble() ?: 35.0
                 val bokehStyle = (args?.get("bokehStyle") as? String) ?: "smooth"
+                val disableApertureBokeh = (args?.get("disableApertureBokeh") as? Boolean) ?: false
                 if (sourcePath.isNullOrEmpty() || outputRawPath.isNullOrEmpty()) {
                     result.error("INVALID_ARGS", "Missing decode paths", null)
                     return
@@ -175,7 +176,8 @@ class MainActivity : FlutterActivity() {
                             maxLongEdge,
                             apertureFNumber,
                             focalLengthMm,
-                            bokehStyle
+                            bokehStyle,
+                            disableApertureBokeh
                         )
                         mainHandler.post { result.success(dims) }
                     } catch (e: Exception) {
@@ -638,7 +640,8 @@ class MainActivity : FlutterActivity() {
         maxLongEdge: Int,
         apertureFNumber: Double = 2.8,
         focalLengthMm: Double = 35.0,
-        bokehStyle: String = "smooth"
+        bokehStyle: String = "smooth",
+        disableApertureBokeh: Boolean = false
     ): Map<String, Int> {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourcePath, bounds)
@@ -724,7 +727,9 @@ class MainActivity : FlutterActivity() {
         val buffer = ByteBuffer.allocate(width * height * 4)
         bitmap.copyPixelsToBuffer(buffer)
         val rgba = buffer.array()
-        applyApertureBokehIfNeeded(bitmap, rgba, width, height, apertureFNumber, focalLengthMm, bokehStyle)
+        if (!disableApertureBokeh) {
+            applyApertureBokehIfNeeded(bitmap, rgba, width, height, apertureFNumber, focalLengthMm, bokehStyle)
+        }
         bitmap.recycle()
 
         File(outputRawPath).writeBytes(rgba)
@@ -787,19 +792,44 @@ class MainActivity : FlutterActivity() {
         val fgRatio = fgPixels.toFloat() / (pw * ph).toFloat()
         if (fgRatio < 0.03f || fgRatio > 0.94f) return
 
-        // Downscale to 0.25x for fast creamy bokeh matching iOS speed.
-        val bw = max(48, (width * 0.25f).roundToInt())
-        val bh = max(48, (height * 0.25f).roundToInt())
+        // Downscale to 0.5x (capped at 1440px long edge) for 4x sharper detail than 0.25x.
+        val blurScale = min(0.5f, 1440f / max(1, max(width, height)).toFloat())
+        val bw = max(96, (width * blurScale).roundToInt())
+        val bh = max(96, (height * blurScale).roundToInt())
         val smallBitmap = Bitmap.createScaledBitmap(fullBitmap, bw, bh, true)
         val smallPixels = IntArray(bw * bh)
         smallBitmap.getPixels(smallPixels, 0, bw, 0, 0, bw, bh)
         smallBitmap.recycle()
 
+        // Sample eroded background weights on small grid so foreground colors NEVER bleed as halos.
+        val bgWeights = FloatArray(bw * bh)
+        val bxScale = (pw - 1).toFloat() / max(1, bw - 1).toFloat()
+        val byScale = (ph - 1).toFloat() / max(1, bh - 1).toFloat()
+        for (y in 0 until bh) {
+            val fy = (y * byScale).coerceIn(0f, (ph - 1).toFloat())
+            val y0 = fy.toInt()
+            val y1 = min(ph - 1, y0 + 1)
+            val ty = fy - y0
+            val mRow0 = y0 * pw
+            val mRow1 = y1 * pw
+            val outRow = y * bw
+            for (x in 0 until bw) {
+                val fx = (x * bxScale).coerceIn(0f, (pw - 1).toFloat())
+                val x0 = fx.toInt()
+                val x1 = min(pw - 1, x0 + 1)
+                val tx = fx - x0
+                val top = maskFloats[mRow0 + x0] + (maskFloats[mRow0 + x1] - maskFloats[mRow0 + x0]) * tx
+                val bot = maskFloats[mRow1 + x0] + (maskFloats[mRow1 + x1] - maskFloats[mRow1 + x0]) * tx
+                val fg = (top + (bot - top) * ty).coerceIn(0f, 1f)
+                bgWeights[outRow + x] = ((1f - fg - 0.16f) / 0.84f).coerceIn(0f, 1f)
+            }
+        }
+
         val scaleRef = max(1.0, min(width, height).toDouble() / 1920.0)
-        val radius = (bokehStrength * 18.0 * scaleRef * 0.25).roundToInt().coerceIn(1, 20)
+        val radius = (bokehStrength * 12.5 * scaleRef * blurScale).roundToInt().coerceIn(1, 22)
         val passes = if (bokehStyle == "heptagonal") 2 else 3
         val boostHighlights = bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"
-        blurArgbInPlace(smallPixels, bw, bh, radius, passes, boostHighlights)
+        blurBackgroundNormalizedInPlace(smallPixels, bgWeights, bw, bh, radius, passes, boostHighlights)
 
         val blurredBitmap = Bitmap.createBitmap(smallPixels, bw, bh, Bitmap.Config.ARGB_8888)
         val upscaledBg = Bitmap.createScaledBitmap(blurredBitmap, width, height, true)
@@ -810,7 +840,7 @@ class MainActivity : FlutterActivity() {
         upscaledBg.recycle()
         val bgRgba = bgBuf.array()
 
-        // Bilinearly sample mask and composite sharp foreground over blurred background.
+        // Bilinearly sample mask and composite sharp foreground over clean halo-free blurred background.
         val xScale = (pw - 1).toFloat() / max(1, width - 1).toFloat()
         val yScale = (ph - 1).toFloat() / max(1, height - 1).toFloat()
         for (y in 0 until height) {
@@ -844,8 +874,12 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun blurArgbInPlace(
+    /// Background-only normalized convolution blur: premultiplies RGB by background weight `w`,
+    /// blurs (R*w, G*w, B*w, w) together, then divides by blurred `w` so foreground subject colors
+    /// never bleed into the background as bright or dark halos.
+    private fun blurBackgroundNormalizedInPlace(
         pixels: IntArray,
+        weights: FloatArray,
         w: Int,
         h: Int,
         radius: Int,
@@ -856,28 +890,32 @@ class MainActivity : FlutterActivity() {
         val r = FloatArray(len)
         val g = FloatArray(len)
         val b = FloatArray(len)
+        val a = FloatArray(len)
         for (i in 0 until len) {
             val c = pixels[i]
+            val wt = weights[i]
             var pr = ((c shr 16) and 0xFF).toFloat()
             var pg = ((c shr 8) and 0xFF).toFloat()
             var pb = (c and 0xFF).toFloat()
-            if (boostHighlights) {
+            if (boostHighlights && wt > 0.25f) {
                 val lum = 0.299f * pr + 0.587f * pg + 0.114f * pb
                 if (lum > 215f) {
-                    val gain = 1f + ((lum - 215f) / 40f) * 0.22f
+                    val gain = 1f + ((lum - 215f) / 40f) * 0.18f
                     pr *= gain
                     pg *= gain
                     pb *= gain
                 }
             }
-            r[i] = pr
-            g[i] = pg
-            b[i] = pb
+            r[i] = pr * wt
+            g[i] = pg * wt
+            b[i] = pb * wt
+            a[i] = wt
         }
 
         val tmpR = FloatArray(len)
         val tmpG = FloatArray(len)
         val tmpB = FloatArray(len)
+        val tmpA = FloatArray(len)
         val div = (radius * 2 + 1).toFloat()
 
         repeat(passes) {
@@ -887,21 +925,25 @@ class MainActivity : FlutterActivity() {
                 var sr = r[row] * (radius + 1)
                 var sg = g[row] * (radius + 1)
                 var sb = b[row] * (radius + 1)
+                var sa = a[row] * (radius + 1)
                 for (k in 1..radius) {
                     val idx = row + min(w - 1, k)
                     sr += r[idx]
                     sg += g[idx]
                     sb += b[idx]
+                    sa += a[idx]
                 }
                 for (x in 0 until w) {
                     tmpR[row + x] = sr / div
                     tmpG[row + x] = sg / div
                     tmpB[row + x] = sb / div
+                    tmpA[row + x] = sa / div
                     val addIdx = row + min(w - 1, x + radius + 1)
                     val remIdx = row + max(0, x - radius)
                     sr += r[addIdx] - r[remIdx]
                     sg += g[addIdx] - g[remIdx]
                     sb += b[addIdx] - b[remIdx]
+                    sa += a[addIdx] - a[remIdx]
                 }
             }
             // Vertical pass
@@ -909,31 +951,38 @@ class MainActivity : FlutterActivity() {
                 var sr = tmpR[x] * (radius + 1)
                 var sg = tmpG[x] * (radius + 1)
                 var sb = tmpB[x] * (radius + 1)
+                var sa = tmpA[x] * (radius + 1)
                 for (k in 1..radius) {
                     val idx = min(h - 1, k) * w + x
                     sr += tmpR[idx]
                     sg += tmpG[idx]
                     sb += tmpB[idx]
+                    sa += tmpA[idx]
                 }
                 for (y in 0 until h) {
                     val idx = y * w + x
                     r[idx] = sr / div
                     g[idx] = sg / div
                     b[idx] = sb / div
+                    a[idx] = sa / div
                     val addIdx = min(h - 1, y + radius + 1) * w + x
                     val remIdx = max(0, y - radius) * w + x
                     sr += tmpR[addIdx] - tmpR[remIdx]
                     sg += tmpG[addIdx] - tmpG[remIdx]
                     sb += tmpB[addIdx] - tmpB[remIdx]
+                    sa += tmpA[addIdx] - tmpA[remIdx]
                 }
             }
         }
 
         for (i in 0 until len) {
-            val ir = r[i].roundToInt().coerceIn(0, 255)
-            val ig = g[i].roundToInt().coerceIn(0, 255)
-            val ib = b[i].roundToInt().coerceIn(0, 255)
-            pixels[i] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+            val wt = a[i]
+            if (wt > 0.004f) {
+                val ir = (r[i] / wt).roundToInt().coerceIn(0, 255)
+                val ig = (g[i] / wt).roundToInt().coerceIn(0, 255)
+                val ib = (b[i] / wt).roundToInt().coerceIn(0, 255)
+                pixels[i] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+            }
         }
     }
 

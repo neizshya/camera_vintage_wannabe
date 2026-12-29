@@ -383,6 +383,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         let apertureFNumber = (args["apertureFNumber"] as? Double) ?? 2.8
         let focalLengthMm = (args["focalLengthMm"] as? Double) ?? 35.0
         let bokehStyle = (args["bokehStyle"] as? String) ?? "smooth"
+        let disableApertureBokeh = (args["disableApertureBokeh"] as? Bool) ?? false
         let leakSeedMillis = (args["capturedAtMillis"] as? Int64) ?? Int64(Date().timeIntervalSince1970 * 1000)
 
         // 0. Center-crop to target camera aspect ratio at full native sensor resolution (no downscale!).
@@ -457,68 +458,130 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         }
 
         // Optical Aperture + Focal Length Depth-of-Field / Bokeh simulation driven by entrance pupil (f / N).
+        // When Manual Focus (MF) is active (`disableApertureBokeh == true`), real phone lens focus overrides
+        // simulated bokeh & aperture DOF completely.
         // Normalized to 50mm f/1.4 (35.7mm) with a gentle perceptual curve so wide lenses stay restrained
         // and telephoto lenses compress naturally. Holga (f/8), QuickSnap (f/10), and Polaroid (f/11) keep deep focus.
         let entrancePupilMm = max(1.0, focalLengthMm) / max(1.0, apertureFNumber)
         let refPupilMm = 50.0 / 1.4
-        let bokehStrength = apertureFNumber >= 7.5
+        let bokehStrength = (disableApertureBokeh || apertureFNumber >= 7.5)
           ? 0.0
           : min(1.35, max(0.0, pow(entrancePupilMm / refPupilMm, 0.85)))
         if bokehStrength >= 0.08,
-           let subjectMask = self.generateForegroundMask(
+           let masks = self.generateForegroundMask(
              sourceURL: sourceURL,
              sourceExtent: srcExt,
              cropRect: cropRect,
              outRect: outRect,
-             featherRadius: max(2.0, (2.2 + bokehStrength * 2.0) * Double(scaleRef))
+             featherRadius: max(1.0, (1.1 + bokehStrength * 0.7) * Double(scaleRef))
            ) {
-          // Downscale background copy to 0.25x for fast, creamy Apple-Camera-speed bokeh even on 48MP.
-          let downScale: CGFloat = 0.25
-          let smallW = max(64.0, (outW * downScale).rounded())
-          let smallH = max(64.0, (outH * downScale).rounded())
+          // Use 0.5x buffer (4x more detail than 0.25x) with background-only normalized blur
+          // so bright shirts, skin, and dark hair NEVER bleed glowing halos into the background.
+          let downScale: CGFloat = 0.5
+          let smallW = max(96.0, (outW * downScale).rounded())
+          let smallH = max(96.0, (outH * downScale).rounded())
           let smallRect = CGRect(x: 0, y: 0, width: smallW, height: smallH)
+          let sx = self.smallScaleX(smallW, outW)
+          let sy = self.smallScaleX(smallH, outH)
+
           let smallImage = image
             .clampedToExtent()
-            .transformed(by: CGAffineTransform(scaleX: self.smallScaleX(smallW, outW), y: self.smallScaleX(smallH, outH)))
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
             .cropped(to: smallRect)
-          let smallRadius = max(1.1, bokehStrength * 18.0 * Double(scaleRef) * Double(downScale))
+          let smallRawMask = masks.raw
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .cropped(to: smallRect)
 
-          var blurredSmall: CIImage?
-          if bokehStyle == "heptagonal",
-             let disc = CIFilter(name: "CIDiscBlur") {
-            disc.setValue(smallImage.clampedToExtent(), forKey: kCIInputImageKey)
-            disc.setValue(smallRadius * 0.92, forKey: kCIInputRadiusKey)
-            blurredSmall = disc.outputImage?.cropped(to: smallRect)
-          } else if bokehStyle == "zeiss_disc",
-                    let disc = CIFilter(name: "CIDiscBlur"),
-                    let gauss = CIFilter(name: "CIGaussianBlur") {
-            disc.setValue(smallImage.clampedToExtent(), forKey: kCIInputImageKey)
-            disc.setValue(smallRadius, forKey: kCIInputRadiusKey)
-            gauss.setValue(smallImage.clampedToExtent(), forKey: kCIInputImageKey)
-            gauss.setValue(smallRadius * 0.72, forKey: kCIInputRadiusKey)
-            if let dImg = disc.outputImage?.cropped(to: smallRect),
-               let gImg = gauss.outputImage?.cropped(to: smallRect),
-               let mix = CIFilter(name: "CIColorMatrix") {
-              mix.setValue(gImg, forKey: kCIInputImageKey)
-              mix.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
-              mix.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
-              mix.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
-              mix.setValue(CIVector(x: 0, y: 0, z: 0, w: 0.45), forKey: "inputAVector")
-              blurredSmall = (mix.outputImage ?? gImg).composited(over: dImg).cropped(to: smallRect)
+          // Build eroded background-only mask (foreground pixels become transparent 0,0,0,0).
+          var bgMask: CIImage = smallRawMask
+          if let inv = CIFilter(name: "CIColorInvert") {
+            inv.setValue(smallRawMask, forKey: kCIInputImageKey)
+            bgMask = inv.outputImage?.cropped(to: smallRect) ?? smallRawMask
+          }
+          if let tighten = CIFilter(name: "CIColorMatrix") {
+            tighten.setValue(bgMask, forKey: kCIInputImageKey)
+            tighten.setValue(CIVector(x: 1.19, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            tighten.setValue(CIVector(x: 0, y: 1.19, z: 0, w: 0), forKey: "inputGVector")
+            tighten.setValue(CIVector(x: 0, y: 0, z: 1.19, w: 0), forKey: "inputBVector")
+            tighten.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+            tighten.setValue(CIVector(x: -0.19, y: -0.19, z: -0.19, w: 0), forKey: "inputBiasVector")
+            bgMask = tighten.outputImage?.cropped(to: smallRect) ?? bgMask
+          }
+          if let clamp = CIFilter(name: "CIColorClamp") {
+            clamp.setValue(bgMask, forKey: kCIInputImageKey)
+            clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputMinComponents")
+            clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+            bgMask = clamp.outputImage?.cropped(to: smallRect) ?? bgMask
+          }
+          if let erode = CIFilter(name: "CIMorphologyMinimum") {
+            erode.setValue(bgMask.clampedToExtent(), forKey: kCIInputImageKey)
+            erode.setValue(max(1.0, 2.0 * Double(scaleRef) * Double(downScale)), forKey: kCIInputRadiusKey)
+            bgMask = erode.outputImage?.cropped(to: smallRect) ?? bgMask
+          }
+
+          let clearImg = CIImage(color: .clear).cropped(to: smallRect)
+          var bgOnly = smallImage
+          if let maskOut = CIFilter(name: "CIBlendWithMask") {
+            maskOut.setValue(smallImage, forKey: kCIInputImageKey)
+            maskOut.setValue(clearImg, forKey: kCIInputBackgroundImageKey)
+            maskOut.setValue(bgMask, forKey: kCIInputMaskImageKey)
+            bgOnly = maskOut.outputImage?.cropped(to: smallRect) ?? smallImage
+          }
+
+          func normalizedBgBlur(radius r: Double, style: String) -> CIImage {
+            func clean(_ img: CIImage?) -> CIImage? {
+              guard let raw = img?.cropped(to: smallRect) else { return nil }
+              return raw.unpremultiplyingAlpha().settingAlphaOne(in: smallRect)
             }
+            var gaussOut: CIImage?
+            if let gauss = CIFilter(name: "CIGaussianBlur") {
+              gauss.setValue(bgOnly.clampedToExtent(), forKey: kCIInputImageKey)
+              gauss.setValue(r, forKey: kCIInputRadiusKey)
+              gaussOut = clean(gauss.outputImage)
+            }
+            if (style == "heptagonal" || style == "zeiss_disc"),
+               let disc = CIFilter(name: "CIDiscBlur") {
+              disc.setValue(bgOnly.clampedToExtent(), forKey: kCIInputImageKey)
+              disc.setValue(r * 0.90, forKey: kCIInputRadiusKey)
+              if let discOut = clean(disc.outputImage),
+                 let gOut = gaussOut,
+                 let mix = CIFilter(name: "CIColorMatrix") {
+                let discAlpha: CGFloat = style == "heptagonal" ? 0.55 : 0.35
+                mix.setValue(discOut, forKey: kCIInputImageKey)
+                mix.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+                mix.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+                mix.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+                mix.setValue(CIVector(x: 0, y: 0, z: 0, w: discAlpha), forKey: "inputAVector")
+                return (mix.outputImage ?? discOut).composited(over: gOut).cropped(to: smallRect)
+              }
+            }
+            return gaussOut ?? smallImage
           }
-          if blurredSmall == nil, let gauss = CIFilter(name: "CIGaussianBlur") {
-            gauss.setValue(smallImage.clampedToExtent(), forKey: kCIInputImageKey)
-            gauss.setValue(smallRadius, forKey: kCIInputRadiusKey)
-            blurredSmall = gauss.outputImage?.cropped(to: smallRect)
+
+          // Refined natural vintage blur scale (12.5px at 50mm f/1.4 @1080p ref, retaining background detail).
+          let smallRadius = max(1.0, bokehStrength * 12.5 * Double(scaleRef) * Double(downScale))
+          let farBg = normalizedBgBlur(radius: smallRadius, style: bokehStyle)
+          let nearBg = normalizedBgBlur(radius: max(0.8, smallRadius * 0.42), style: "smooth")
+
+          // Smooth optical depth roll-off near the subject contour (avoids flat sticker-like cutout jump).
+          var bgSmall = farBg
+          if let falloffBlur = CIFilter(name: "CIGaussianBlur"),
+             let nearMix = CIFilter(name: "CIBlendWithMask") {
+            falloffBlur.setValue(smallRawMask.clampedToExtent(), forKey: kCIInputImageKey)
+            falloffBlur.setValue(max(8.0, smallRadius * 1.6), forKey: kCIInputRadiusKey)
+            let ringMask = falloffBlur.outputImage?.cropped(to: smallRect) ?? smallRawMask
+            nearMix.setValue(nearBg, forKey: kCIInputImageKey)
+            nearMix.setValue(farBg, forKey: kCIInputBackgroundImageKey)
+            nearMix.setValue(ringMask, forKey: kCIInputMaskImageKey)
+            bgSmall = nearMix.outputImage?.cropped(to: smallRect) ?? farBg
           }
-          if let bgSmall = blurredSmall {
-            let bgFull = bgSmall
-              .clampedToExtent()
-              .transformed(by: CGAffineTransform(scaleX: outW / smallW, y: outH / smallH))
-              .cropped(to: outRect)
-            image = blendWithMask(fg: image, bg: bgFull, mask: subjectMask)
-          }
+
+          let bgFull = bgSmall
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: outW / smallW, y: outH / smallH))
+            .cropped(to: outRect)
+          image = blendWithMask(fg: image, bg: bgFull, mask: masks.feathered)
         }
 
         // Lens MTF profile aligned per lens spec across all 15 cameras (37 lenses):
@@ -881,16 +944,36 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     return small / max(1.0, full)
   }
 
-  /// Extracts a feathered foreground subject mask on the Apple Neural Engine
-  /// (iOS 17+ `VNGenerateForegroundInstanceMaskRequest`, fallback person segmentation)
-  /// using a compact 768px proxy so even 48MP photos process in ~40–80ms.
+  private func maskHasUsableCoverage(_ buffer: CVPixelBuffer) -> Bool {
+    let testCI = CIImage(cvPixelBuffer: buffer)
+    guard let avg = CIFilter(name: "CIAreaAverage") else { return true }
+    avg.setValue(testCI, forKey: kCIInputImageKey)
+    avg.setValue(CIVector(cgRect: testCI.extent), forKey: kCIInputExtentKey)
+    guard let out = avg.outputImage else { return true }
+    var px = [UInt8](repeating: 0, count: 4)
+    photoGpuContext.render(
+      out,
+      toBitmap: &px,
+      rowBytes: 4,
+      bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+      format: .RGBA8,
+      colorSpace: CGColorSpaceCreateDeviceRGB()
+    )
+    let fgRatio = Double(px[0]) / 255.0
+    return fgRatio >= 0.03 && fgRatio <= 0.94
+  }
+
+  /// Extracts a high-detail foreground subject matte on the Apple Neural Engine.
+  /// Prefers iOS 17+ `VNGenerateForegroundInstanceMaskRequest` (depth + saliency aware so distant
+  /// background people drop out and adjacent desk objects are not sliced in half), falling back
+  /// to `VNGeneratePersonSegmentationRequest` (.accurate) on older iOS or empty saliency results.
   private func generateForegroundMask(
     sourceURL: URL,
     sourceExtent: CGRect,
     cropRect: CGRect,
     outRect: CGRect,
     featherRadius: Double
-  ) -> CIImage? {
+  ) -> (feathered: CIImage, raw: CIImage)? {
     guard let imgSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else {
       return nil
     }
@@ -898,7 +981,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
       kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: 768,
+      kCGImageSourceThumbnailMaxPixelSize: 1024,
     ]
     guard let proxy = CGImageSourceCreateThumbnailAtIndex(imgSource, 0, thumbOpts as CFDictionary) else {
       return nil
@@ -907,28 +990,36 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let handler = VNImageRequestHandler(cgImage: proxy, options: [:])
     var rawMaskBuffer: CVPixelBuffer?
 
+    // 1. Prefer salient foreground instance mask (iOS 17+) for true plane/object separation.
     if #available(iOS 17.0, *) {
       let fgRequest = VNGenerateForegroundInstanceMaskRequest()
       do {
         try handler.perform([fgRequest])
         if let obs = fgRequest.results?.first, !obs.allInstances.isEmpty {
-          rawMaskBuffer = try obs.generateScaledMaskForImage(
+          let candidate = try obs.generateScaledMaskForImage(
             forInstances: obs.allInstances,
             from: handler
           )
+          if self.maskHasUsableCoverage(candidate) {
+            rawMaskBuffer = candidate
+          }
         }
       } catch {
         rawMaskBuffer = nil
       }
     }
 
+    // 2. Fallback to accurate person segmentation on older iOS or empty saliency scenes.
     if rawMaskBuffer == nil {
       let personRequest = VNGeneratePersonSegmentationRequest()
-      personRequest.qualityLevel = .balanced
+      personRequest.qualityLevel = .accurate
       personRequest.outputPixelFormat = kCVPixelFormatType_OneComponent8
       do {
         try handler.perform([personRequest])
-        rawMaskBuffer = personRequest.results?.first?.pixelBuffer
+        if let candidate = personRequest.results?.first?.pixelBuffer,
+           self.maskHasUsableCoverage(candidate) {
+          rawMaskBuffer = candidate
+        }
       } catch {
         rawMaskBuffer = nil
       }
@@ -964,7 +1055,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       .cropped(to: outRect)
 
     guard let feather = CIFilter(name: "CIGaussianBlur") else {
-      return aligned
+      return (feathered: aligned, raw: aligned)
     }
     feather.setValue(aligned.clampedToExtent(), forKey: kCIInputImageKey)
     feather.setValue(featherRadius, forKey: kCIInputRadiusKey)
@@ -976,7 +1067,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
       feathered = clamp.outputImage?.cropped(to: outRect) ?? feathered
     }
-    return feathered
+    return (feathered: feathered, raw: aligned)
   }
 
   private func makePhotoLightLeakOverlay(

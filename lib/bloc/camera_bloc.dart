@@ -909,6 +909,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         sourcePath: rawPath,
         filter: state.activeFilter,
         capturedAt: capturedAt,
+        disableApertureBokeh: state.isManualFocus,
       );
       await _metadataService.writePhotoMetadata(
         filePath: renderedPath,

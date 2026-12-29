@@ -34,6 +34,7 @@ class ImageProcessor {
     required String sourcePath,
     required FilterConfig filter,
     required DateTime capturedAt,
+    bool disableApertureBokeh = false,
   }) async {
     final tempDir = await getTemporaryDirectory();
     final timestamp = capturedAt.millisecondsSinceEpoch;
@@ -85,6 +86,7 @@ class ImageProcessor {
             'apertureFNumber': filter.apertureFNumber,
             'focalLengthMm': filter.focalLengthMm,
             'bokehStyle': filter.bokehStyle,
+            'disableApertureBokeh': disableApertureBokeh,
             'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
           },
         );
@@ -112,6 +114,7 @@ class ImageProcessor {
           'apertureFNumber': filter.apertureFNumber,
           'focalLengthMm': filter.focalLengthMm,
           'bokehStyle': filter.bokehStyle,
+          'disableApertureBokeh': disableApertureBokeh,
         },
       );
 

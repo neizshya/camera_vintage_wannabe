@@ -393,7 +393,7 @@ class _ProControlBarState extends State<ProControlBar> {
     return _SliderRow(
       leftLabel: 'MACRO',
       centerLabel: widget.isManualFocus
-          ? ProControlBar.formatFocus(pos)
+          ? '${ProControlBar.formatFocus(pos)} • NO BOKEH'
           : 'AF AUTO',
       rightLabel: '∞',
       showAutoReset: widget.isManualFocus,

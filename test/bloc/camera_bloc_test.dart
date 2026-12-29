@@ -248,6 +248,7 @@ void main() {
             sourcePath: any(named: 'sourcePath'),
             filter: any(named: 'filter'),
             capturedAt: any(named: 'capturedAt'),
+            disableApertureBokeh: any(named: 'disableApertureBokeh'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_1.jpg');
         when(
@@ -287,6 +288,44 @@ void main() {
           ),
         ).called(1);
         verify(() => galleryService.saveImage('/tmp/vintage_1.jpg')).called(1);
+      },
+    );
+
+    blocTest<CameraBloc, CameraState>(
+      'PhotoCaptured overrides synthetic aperture bokeh when Manual Focus (MF) is active',
+      setUp: () {
+        when(
+          () => cameraService.takePicture(),
+        ).thenAnswer((_) async => '/tmp/raw_mf.jpg');
+        when(
+          () => imageProcessor.processFile(
+            sourcePath: any(named: 'sourcePath'),
+            filter: any(named: 'filter'),
+            capturedAt: any(named: 'capturedAt'),
+            disableApertureBokeh: any(named: 'disableApertureBokeh'),
+          ),
+        ).thenAnswer((_) async => '/tmp/vintage_mf.jpg');
+        when(
+          () => galleryService.saveImage('/tmp/vintage_mf.jpg'),
+        ).thenAnswer((_) async {});
+      },
+      build: () => buildBloc(fixedNow: DateTime(2026, 12, 29, 15, 0)),
+      seed: () => CameraState.initial().copyWith(
+        status: CameraStatus.ready,
+        isProMode: true,
+        isManualFocus: true,
+        manualFocusPosition: 0.35,
+      ),
+      act: (bloc) => bloc.add(const PhotoCaptured()),
+      verify: (_) {
+        verify(
+          () => imageProcessor.processFile(
+            sourcePath: '/tmp/raw_mf.jpg',
+            filter: any(named: 'filter'),
+            capturedAt: DateTime(2026, 12, 29, 15, 0),
+            disableApertureBokeh: true,
+          ),
+        ).called(1);
       },
     );
     blocTest<CameraBloc, CameraState>(
