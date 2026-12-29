@@ -826,7 +826,7 @@ class MainActivity : FlutterActivity() {
         }
 
         val scaleRef = max(1.0, min(width, height).toDouble() / 1920.0)
-        val radius = (bokehStrength * 12.5 * scaleRef * blurScale).roundToInt().coerceIn(1, 22)
+        val radius = (bokehStrength * 22.0 * scaleRef * blurScale).roundToInt().coerceIn(1, 28)
         val passes = if (bokehStyle == "heptagonal") 2 else 3
         val boostHighlights = bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"
         blurBackgroundNormalizedInPlace(smallPixels, bgWeights, bw, bh, radius, passes, boostHighlights)

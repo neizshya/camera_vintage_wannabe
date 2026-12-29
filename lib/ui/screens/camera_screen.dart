@@ -418,7 +418,7 @@ class _CameraScreenState extends State<CameraScreen>
     CameraBloc bloc,
     SceneGuideRecommendation rec,
   ) async {
-    if (bloc.state.isRecording) return;
+    if (bloc.state.isRecording || bloc.state.isBusy) return;
     HapticFeedback.selectionClick();
     if (bloc.state.selectedCamera.id != rec.camera.id) {
       bloc.add(VintageCameraSelected(rec.camera));

@@ -79,10 +79,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   CameraLens _lastVideoLens = VintagePresets.sonyHandycamHi8.defaultLens;
   FilmStock _lastVideoFilm = VintagePresets.hi8Tape;
   int _focusRequestId = 0;
+  Offset? _lastFocusPoint;
 
   CameraController? get cameraController => _cameraService.controller;
 
   Future<void> focusAt(Offset normalizedPoint) {
+    _lastFocusPoint = normalizedPoint;
     if (state.isAfLocked || state.isAeLocked || state.isManualFocus) {
       add(ViewfinderFocusUnlocked(refocusPoint: normalizedPoint));
       return Future<void>.value();
@@ -170,6 +172,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         } else if (target.isAfLocked) {
           await _cameraService.setFocusLocked(true);
         }
+      } else if (clampedEv.abs() >= 0.01) {
+        await _cameraService.setExposureOffset(clampedEv);
       }
       if (isClosed) return;
       emit(
@@ -178,6 +182,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           minExposureOffset: minEv,
           maxExposureOffset: maxEv,
           exposureOffset: clampedEv,
+          isAeLocked: target.isProMode ? target.isAeLocked : false,
+          isAfLocked: target.isProMode ? target.isAfLocked : false,
           supportsManualFocus: caps.supportsManualFocus,
           supportsManualExposure: caps.supportsManualExposure,
           minIso: caps.minIso,
@@ -267,6 +273,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     }
 
     // Save current mode's gear before switching.
+    _lastFocusPoint = null;
     if (state.isVideoMode) {
       _lastVideoCamcorder = state.selectedCamera;
       _lastVideoLens = state.selectedLens;
@@ -557,6 +564,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (!state.canCapture || !_cameraService.isInitialized) return;
 
     emit(state.copyWith(status: CameraStatus.loading, clearError: true));
+    _lastFocusPoint = null;
     await Future<void>.delayed(const Duration(milliseconds: 30));
     try {
       await _cameraService.switchCamera(
@@ -594,6 +602,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         ),
       );
     } catch (e) {
+      if (isClosed) return;
       emit(
         state.copyWith(
           status: CameraStatus.error,
@@ -901,15 +910,63 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
     emit(state.copyWith(status: CameraStatus.capturing, clearError: true));
     String? rawPath;
+    String? depthPath;
+    Future<void>? restorePreviewFuture;
     final previousPath = state.lastCapturedPhoto?.filePath;
     try {
       final capturedAt = _clock();
-      rawPath = await _cameraService.takePicture();
+      final shouldUseHardwareDepth = Platform.isIOS &&
+          !state.isVideoMode &&
+          !state.isManualFocus &&
+          state.activeFilter.apertureFNumber < 7.5 &&
+          await _cameraService.hasDepthCamera();
+
+      if (shouldUseHardwareDepth) {
+        final savedZoom = state.selectedLens.zoomLevel;
+        final savedFlash = state.flashMode;
+        final savedEv = state.isManualExposure ? 0.0 : state.exposureOffset;
+        final savedFocus = _lastFocusPoint;
+        final savedResolution = _resolutionForState(state);
+
+        await _cameraService.dispose();
+        final depthResult = await _cameraService.captureDepthPhoto(
+          zoom: savedZoom,
+          flashMode: savedFlash,
+          exposureOffset: savedEv,
+          focusPoint: savedFocus,
+        );
+
+        // Immediately restore live preview in parallel with GPU bokeh rendering.
+        restorePreviewFuture = _cameraService.initialize(
+          initialZoom: savedZoom,
+          initialFlashMode: savedFlash,
+          enableAudio: false,
+          resolutionPreset: savedResolution,
+        );
+
+        if (depthResult != null) {
+          rawPath = depthResult.sourcePath;
+          depthPath = depthResult.depthPath;
+        } else {
+          await restorePreviewFuture;
+          restorePreviewFuture = null;
+          if (savedEv.abs() >= 0.01) {
+            await _cameraService.setExposureOffset(savedEv);
+          }
+          rawPath = await _cameraService.takePicture();
+        }
+      } else {
+        rawPath = await _cameraService.takePicture();
+      }
+
       final renderedPath = await _imageProcessor.processFile(
         sourcePath: rawPath,
         filter: state.activeFilter,
         capturedAt: capturedAt,
         disableApertureBokeh: state.isManualFocus,
+        depthPath: depthPath,
+        focusPointX: _lastFocusPoint?.dx,
+        focusPointY: _lastFocusPoint?.dy,
       );
       await _metadataService.writePhotoMetadata(
         filePath: renderedPath,
@@ -925,8 +982,28 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       );
       await _galleryService.saveImage(renderedPath);
       _tryDeleteFile(rawPath);
+      if (depthPath != null) _tryDeleteFile(depthPath);
       if (previousPath != null && previousPath != renderedPath) {
         _tryDeleteFile(previousPath);
+      }
+
+      if (restorePreviewFuture != null) {
+        await restorePreviewFuture;
+        if (state.isManualExposure && state.supportsManualExposure) {
+          await _cameraService.setManualExposure(
+            iso: state.manualIso.clamp(state.minIso, state.maxIso),
+            durationSec: state.manualShutterSec
+                .clamp(state.minShutterSec, state.maxShutterSec),
+          );
+        } else if (state.exposureOffset.abs() >= 0.01) {
+          await _cameraService.setExposureOffset(state.exposureOffset);
+        }
+        if (state.isAeLocked) {
+          await _cameraService.setExposureLocked(true);
+        }
+        if (state.isAfLocked) {
+          await _cameraService.setFocusLocked(true);
+        }
       }
 
       if (isClosed) return;
@@ -952,7 +1029,13 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       // unlocks immediately after saving.
       add(const GalleryRefreshed());
     } catch (e) {
+      if (restorePreviewFuture != null) {
+        try {
+          await restorePreviewFuture;
+        } catch (_) {}
+      }
       if (rawPath != null) _tryDeleteFile(rawPath);
+      if (depthPath != null) _tryDeleteFile(depthPath);
       if (isClosed) return;
       emit(
         state.copyWith(
@@ -1106,6 +1189,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     Emitter<CameraState> emit,
   ) async {
     if (!_cameraService.isInitialized) return;
+    _lastFocusPoint = event.normalizedPoint;
     final requestId = ++_focusRequestId;
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;

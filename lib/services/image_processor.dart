@@ -35,6 +35,9 @@ class ImageProcessor {
     required FilterConfig filter,
     required DateTime capturedAt,
     bool disableApertureBokeh = false,
+    String? depthPath,
+    double? focusPointX,
+    double? focusPointY,
   }) async {
     final tempDir = await getTemporaryDirectory();
     final timestamp = capturedAt.millisecondsSinceEpoch;
@@ -87,6 +90,10 @@ class ImageProcessor {
             'focalLengthMm': filter.focalLengthMm,
             'bokehStyle': filter.bokehStyle,
             'disableApertureBokeh': disableApertureBokeh,
+            if (depthPath != null && depthPath.isNotEmpty)
+              'depthPath': depthPath,
+            'focusPointX': ?focusPointX,
+            'focusPointY': ?focusPointY,
             'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
           },
         );

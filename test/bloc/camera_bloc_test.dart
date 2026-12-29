@@ -249,6 +249,9 @@ void main() {
             filter: any(named: 'filter'),
             capturedAt: any(named: 'capturedAt'),
             disableApertureBokeh: any(named: 'disableApertureBokeh'),
+            depthPath: any(named: 'depthPath'),
+            focusPointX: any(named: 'focusPointX'),
+            focusPointY: any(named: 'focusPointY'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_1.jpg');
         when(
@@ -303,6 +306,9 @@ void main() {
             filter: any(named: 'filter'),
             capturedAt: any(named: 'capturedAt'),
             disableApertureBokeh: any(named: 'disableApertureBokeh'),
+            depthPath: any(named: 'depthPath'),
+            focusPointX: any(named: 'focusPointX'),
+            focusPointY: any(named: 'focusPointY'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_mf.jpg');
         when(
@@ -324,6 +330,9 @@ void main() {
             filter: any(named: 'filter'),
             capturedAt: DateTime(2026, 12, 29, 15, 0),
             disableApertureBokeh: true,
+            depthPath: any(named: 'depthPath'),
+            focusPointX: any(named: 'focusPointX'),
+            focusPointY: any(named: 'focusPointY'),
           ),
         ).called(1);
       },

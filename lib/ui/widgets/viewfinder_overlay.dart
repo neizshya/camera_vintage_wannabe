@@ -122,6 +122,12 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
       _isPointLocked = false;
       _scheduleFocusDismiss();
     }
+    if (!oldWidget.isManualExposure && widget.isManualExposure) {
+      _focusTimer?.cancel();
+      _isAdjustingEv = false;
+      _isPointLocked = false;
+      _focusNormalized = null;
+    }
   }
 
   @override

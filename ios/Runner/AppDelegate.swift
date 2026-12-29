@@ -20,21 +20,31 @@ import Vision
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
+    let messenger = engineBridge.applicationRegistrar.messenger()
     let channel = FlutterMethodChannel(
       name: "com.neizshya.vintagecamera/metadata",
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+      binaryMessenger: messenger
     )
     channel.setMethodCallHandler { [weak self] call, result in
       self?.metadataHandler.handle(call: call, result: result)
     }
+
+    let orientationChannel = FlutterEventChannel(
+      name: "com.neizshya.vintagecamera/orientation",
+      binaryMessenger: messenger
+    )
+    orientationChannel.setStreamHandler(metadataHandler)
   }
 }
 
 /// Handles CoreLocation geotagging, lossless ImageIO EXIF/GPS photo injection,
 /// and GPU-accelerated AVFoundation + CoreImage vintage video rendering.
-private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
+private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, FlutterStreamHandler {
   private let locationManager = CLLocationManager()
   private var latestLocation: CLLocation?
+  private let depthCapturer = DepthPhotoCapturer()
+  private var orientationSink: FlutterEventSink?
+  private var lastPhysicalOrientation: UIDeviceOrientation = .portrait
   private lazy var photoGpuContext: CIContext = {
     let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     return CIContext(options: [
@@ -50,6 +60,51 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     locationManager.delegate = self
     locationManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
     locationManager.distanceFilter = 20
+    UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleOrientationChanged),
+      name: UIDevice.orientationDidChangeNotification,
+      object: nil
+    )
+    handleOrientationChanged()
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  private func orientationName(for orientation: UIDeviceOrientation) -> String {
+    switch orientation {
+    case .portraitUpsideDown: return "portraitDown"
+    case .landscapeLeft: return "landscapeLeft"
+    case .landscapeRight: return "landscapeRight"
+    default: return "portraitUp"
+    }
+  }
+
+  @objc private func handleOrientationChanged() {
+    let current = UIDevice.current.orientation
+    guard current == .portrait || current == .portraitUpsideDown
+      || current == .landscapeLeft || current == .landscapeRight else {
+      return
+    }
+    if current != lastPhysicalOrientation {
+      lastPhysicalOrientation = current
+      depthCapturer.updateFallbackOrientation(current)
+      orientationSink?(orientationName(for: current))
+    }
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    orientationSink = events
+    events(orientationName(for: lastPhysicalOrientation))
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    orientationSink = nil
+    return nil
   }
 
   func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -152,6 +207,33 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       let args = call.arguments as? [String: Any]
       let cameraId = args?["cameraId"] as? String ?? ""
       result(resetAutoExposure(cameraId: cameraId))
+
+    case "hasDepthCamera":
+      let args = call.arguments as? [String: Any]
+      let isFront = (args?["isFront"] as? Bool) ?? false
+      result(depthCapturer.hasDepthCamera(isFront: isFront))
+
+    case "getDeviceOrientation":
+      result(orientationName(for: lastPhysicalOrientation))
+
+    case "captureDepthPhoto":
+      guard let args = call.arguments as? [String: Any],
+            let outputPath = args["outputPath"] as? String,
+            let depthOutputPath = args["depthOutputPath"] as? String else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing depth capture paths", details: nil))
+        return
+      }
+      depthCapturer.capture(
+        outputPath: outputPath,
+        depthOutputPath: depthOutputPath,
+        isFront: (args["isFront"] as? Bool) ?? false,
+        zoom: (args["zoom"] as? Double) ?? 1.0,
+        flashModeRaw: (args["flashMode"] as? String) ?? "off",
+        exposureOffset: (args["exposureOffset"] as? Double) ?? 0.0,
+        focusX: args["focusX"] as? Double,
+        focusY: args["focusY"] as? Double,
+        result: result
+      )
 
     default:
       result(FlutterMethodNotImplemented)
@@ -384,6 +466,9 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         let focalLengthMm = (args["focalLengthMm"] as? Double) ?? 35.0
         let bokehStyle = (args["bokehStyle"] as? String) ?? "smooth"
         let disableApertureBokeh = (args["disableApertureBokeh"] as? Bool) ?? false
+        let depthPath = args["depthPath"] as? String
+        let focusPointX = args["focusPointX"] as? Double
+        let focusPointY = args["focusPointY"] as? Double
         let leakSeedMillis = (args["capturedAtMillis"] as? Int64) ?? Int64(Date().timeIntervalSince1970 * 1000)
 
         // 0. Center-crop to target camera aspect ratio at full native sensor resolution (no downscale!).
@@ -468,12 +553,28 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
           ? 0.0
           : min(1.35, max(0.0, pow(entrancePupilMm / refPupilMm, 0.85)))
         if bokehStrength >= 0.08,
+           let depthPath = depthPath,
+           !depthPath.isEmpty,
+           let depthBokeh = self.renderDepthMapBokeh(
+             image: image,
+             depthPath: depthPath,
+             sourceExtent: srcExt,
+             cropRect: cropRect,
+             outRect: outRect,
+             scaleRef: scaleRef,
+             bokehStrength: bokehStrength,
+             bokehStyle: bokehStyle,
+             focusX: focusPointX,
+             focusY: focusPointY
+           ) {
+          image = depthBokeh
+        } else if bokehStrength >= 0.08,
            let masks = self.generateForegroundMask(
              sourceURL: sourceURL,
              sourceExtent: srcExt,
              cropRect: cropRect,
              outRect: outRect,
-             featherRadius: max(1.0, (1.1 + bokehStrength * 0.7) * Double(scaleRef))
+             featherRadius: max(0.8, (0.9 + bokehStrength * 0.55) * Double(scaleRef))
            ) {
           // Use 0.5x buffer (4x more detail than 0.25x) with background-only normalized blur
           // so bright shirts, skin, and dark hair NEVER bleed glowing halos into the background.
@@ -559,17 +660,17 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
             return gaussOut ?? smallImage
           }
 
-          // Refined natural vintage blur scale (12.5px at 50mm f/1.4 @1080p ref, retaining background detail).
-          let smallRadius = max(1.0, bokehStrength * 12.5 * Double(scaleRef) * Double(downScale))
+          // Optical vintage blur scale (22px at 50mm f/1.4 @1080p ref) rendered at 0.5x for silky depth.
+          let smallRadius = max(1.2, bokehStrength * 22.0 * Double(scaleRef) * Double(downScale))
           let farBg = normalizedBgBlur(radius: smallRadius, style: bokehStyle)
-          let nearBg = normalizedBgBlur(radius: max(0.8, smallRadius * 0.42), style: "smooth")
+          let nearBg = normalizedBgBlur(radius: max(0.9, smallRadius * 0.52), style: "smooth")
 
-          // Smooth optical depth roll-off near the subject contour (avoids flat sticker-like cutout jump).
+          // Tight optical depth roll-off hugging the subject edge (avoids muddy half-blurred desk objects).
           var bgSmall = farBg
           if let falloffBlur = CIFilter(name: "CIGaussianBlur"),
              let nearMix = CIFilter(name: "CIBlendWithMask") {
             falloffBlur.setValue(smallRawMask.clampedToExtent(), forKey: kCIInputImageKey)
-            falloffBlur.setValue(max(8.0, smallRadius * 1.6), forKey: kCIInputRadiusKey)
+            falloffBlur.setValue(max(4.0, smallRadius * 0.65), forKey: kCIInputRadiusKey)
             let ringMask = falloffBlur.outputImage?.cropped(to: smallRect) ?? smallRawMask
             nearMix.setValue(nearBg, forKey: kCIInputImageKey)
             nearMix.setValue(farBg, forKey: kCIInputBackgroundImageKey)
@@ -944,12 +1045,256 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     return small / max(1.0, full)
   }
 
-  private func maskHasUsableCoverage(_ buffer: CVPixelBuffer) -> Bool {
+  /// Renders physically progressive, zero-halo 3-tier bokeh driven by real hardware
+  /// `AVDepthData` (`DisparityFloat32`, larger value = closer to camera).
+  private func renderDepthMapBokeh(
+    image: CIImage,
+    depthPath: String,
+    sourceExtent: CGRect,
+    cropRect: CGRect,
+    outRect: CGRect,
+    scaleRef: CGFloat,
+    bokehStrength: Double,
+    bokehStyle: String,
+    focusX: Double?,
+    focusY: Double?
+  ) -> CIImage? {
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: depthPath)),
+          data.count >= 8 else {
+      return nil
+    }
+    let header = data.withUnsafeBytes { ptr -> (Int, Int) in
+      let w = Int(ptr.load(fromByteOffset: 0, as: UInt32.self))
+      let h = Int(ptr.load(fromByteOffset: 4, as: UInt32.self))
+      return (w, h)
+    }
+    let dw = header.0
+    let dh = header.1
+    guard dw >= 16, dh >= 16, data.count >= 8 + dw * dh * 4 else {
+      return nil
+    }
+
+    var disp = [Float](repeating: 0, count: dw * dh)
+    data.withUnsafeBytes { raw in
+      let floats = raw.baseAddress!.advanced(by: 8).assumingMemoryBound(to: Float.self)
+      for i in 0..<(dw * dh) {
+        let v = floats[i]
+        disp[i] = v.isFinite ? v : 0
+      }
+    }
+
+    // Crop the depth grid identically to the photo's aspect-ratio crop.
+    // Note: in CIImage extent y=0 is bottom, while bitmapData row 0 is top.
+    let normX = Double((cropRect.minX - sourceExtent.minX) / max(1.0, sourceExtent.width))
+    let normW = Double(cropRect.width / max(1.0, sourceExtent.width))
+    let normH = Double(cropRect.height / max(1.0, sourceExtent.height))
+    let normTop = Double((sourceExtent.maxY - cropRect.maxY) / max(1.0, sourceExtent.height))
+
+    let x0 = max(0, min(dw - 1, Int((normX * Double(dw)).rounded(.down))))
+    let y0 = max(0, min(dh - 1, Int((normTop * Double(dh)).rounded(.down))))
+    let cw = max(8, min(dw - x0, Int((normW * Double(dw)).rounded())))
+    let ch = max(8, min(dh - y0, Int((normH * Double(dh)).rounded())))
+
+    var cropped = [Float](repeating: 0, count: cw * ch)
+    for y in 0..<ch {
+      let srcRow = (y0 + y) * dw + x0
+      let dstRow = y * cw
+      for x in 0..<cw {
+        cropped[dstRow + x] = disp[srcRow + x]
+      }
+    }
+
+    // Determine exact focus disparity from tapped point (or closest salient subject in central region).
+    var focusDisp: Float = 0
+    if let fx = focusX, let fy = focusY {
+      let px = max(0, min(cw - 1, Int(fx * Double(cw))))
+      let py = max(0, min(ch - 1, Int(fy * Double(ch))))
+      let halfW = max(2, Int(Double(cw) * 0.03))
+      let halfH = max(2, Int(Double(ch) * 0.03))
+      var samples: [Float] = []
+      for y in max(0, py - halfH)...min(ch - 1, py + halfH) {
+        for x in max(0, px - halfW)...min(cw - 1, px + halfW) {
+          let v = cropped[y * cw + x]
+          if v > 0.01 { samples.append(v) }
+        }
+      }
+      if !samples.isEmpty {
+        samples.sort()
+        focusDisp = samples[samples.count / 2]
+      }
+    }
+    if focusDisp <= 0.01 {
+      var samples: [Float] = []
+      let sx0 = Int(Double(cw) * 0.25)
+      let sx1 = Int(Double(cw) * 0.75)
+      let sy0 = Int(Double(ch) * 0.20)
+      let sy1 = Int(Double(ch) * 0.80)
+      for y in stride(from: sy0, to: sy1, by: 2) {
+        for x in stride(from: sx0, to: sx1, by: 2) {
+          let v = cropped[y * cw + x]
+          if v > 0.01 { samples.append(v) }
+        }
+      }
+      guard !samples.isEmpty else { return nil }
+      samples.sort()
+      // 75th percentile locks cleanly onto the close foreground portrait subject.
+      focusDisp = samples[min(samples.count - 1, Int(Double(samples.count) * 0.75))]
+    }
+
+    // Build per-pixel Circle-of-Confusion (0 = sharp, 1 = deep background bokeh) from real disparity.
+    let dofSlab = Float(0.14 / max(0.35, bokehStrength))
+    let maxSpread: Float = 0.82
+    var cocBytes = [UInt8](repeating: 0, count: cw * ch)
+    for i in 0..<(cw * ch) {
+      let d = cropped[i]
+      if d <= 0.005 {
+        cocBytes[i] = 255
+        continue
+      }
+      let diff = abs(d - focusDisp)
+      let t = max(0.0, min(1.0, (diff - dofSlab) / maxSpread))
+      let smooth = t * t * (3.0 - 2.0 * t)
+      cocBytes[i] = UInt8(max(0, min(255, Int((smooth * 255.0).rounded()))))
+    }
+
+    let cocData = Data(cocBytes)
+    let rawCocCI = CIImage(
+      bitmapData: cocData,
+      bytesPerRow: cw,
+      size: CGSize(width: cw, height: ch),
+      format: .R8,
+      colorSpace: nil
+    )
+
+    let outW = outRect.width
+    let outH = outRect.height
+    let downScale: CGFloat = 0.5
+    let smallW = max(96.0, (outW * downScale).rounded())
+    let smallH = max(96.0, (outH * downScale).rounded())
+    let smallRect = CGRect(x: 0, y: 0, width: smallW, height: smallH)
+    let sx = smallScaleX(smallW, outW)
+    let sy = smallScaleX(smallH, outH)
+
+    let smallImage = image
+      .clampedToExtent()
+      .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+      .cropped(to: smallRect)
+
+    // Smoothly upscale CoC map to both 0.5x (for zero-halo masking) and full resolution (for blending).
+    let cocSmall = rawCocCI
+      .clampedToExtent()
+      .transformed(by: CGAffineTransform(scaleX: smallW / CGFloat(cw), y: smallH / CGFloat(ch)))
+      .cropped(to: smallRect)
+      .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(1.2, 2.0 * Double(scaleRef) * Double(downScale))])
+      .cropped(to: smallRect)
+
+    func cocAlphaMask(start: Double, width: Double, source: CIImage, rect: CGRect) -> CIImage {
+      let invW = 1.0 / max(0.05, width)
+      let bias = -start * invW
+      var m = source
+      if let mat = CIFilter(name: "CIColorMatrix") {
+        mat.setValue(source, forKey: kCIInputImageKey)
+        mat.setValue(CIVector(x: invW, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        mat.setValue(CIVector(x: invW, y: 0, z: 0, w: 0), forKey: "inputGVector")
+        mat.setValue(CIVector(x: invW, y: 0, z: 0, w: 0), forKey: "inputBVector")
+        mat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        mat.setValue(CIVector(x: bias, y: bias, z: bias, w: 0), forKey: "inputBiasVector")
+        m = mat.outputImage?.cropped(to: rect) ?? source
+      }
+      if let clamp = CIFilter(name: "CIColorClamp") {
+        clamp.setValue(m, forKey: kCIInputImageKey)
+        clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputMinComponents")
+        clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+        m = clamp.outputImage?.cropped(to: rect) ?? m
+      }
+      return m
+    }
+
+    let clearImg = CIImage(color: .clear).cropped(to: smallRect)
+    func zeroHaloLayer(minCoc: Double, radius: Double, useDiscStyle: Bool) -> CIImage {
+      var bgWeight = cocAlphaMask(start: minCoc, width: 0.14, source: cocSmall, rect: smallRect)
+      if let erode = CIFilter(name: "CIMorphologyMinimum") {
+        erode.setValue(bgWeight.clampedToExtent(), forKey: kCIInputImageKey)
+        erode.setValue(max(1.0, 1.5 * Double(scaleRef) * Double(downScale)), forKey: kCIInputRadiusKey)
+        bgWeight = erode.outputImage?.cropped(to: smallRect) ?? bgWeight
+      }
+      var masked = smallImage
+      if let cut = CIFilter(name: "CIBlendWithMask") {
+        cut.setValue(smallImage, forKey: kCIInputImageKey)
+        cut.setValue(clearImg, forKey: kCIInputBackgroundImageKey)
+        cut.setValue(bgWeight, forKey: kCIInputMaskImageKey)
+        masked = cut.outputImage?.cropped(to: smallRect) ?? smallImage
+      }
+      func clean(_ img: CIImage?) -> CIImage? {
+        guard let raw = img?.cropped(to: smallRect) else { return nil }
+        return raw.unpremultiplyingAlpha().settingAlphaOne(in: smallRect)
+      }
+      var gaussOut: CIImage?
+      if let g = CIFilter(name: "CIGaussianBlur") {
+        g.setValue(masked.clampedToExtent(), forKey: kCIInputImageKey)
+        g.setValue(radius, forKey: kCIInputRadiusKey)
+        gaussOut = clean(g.outputImage)
+      }
+      if useDiscStyle, (bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"),
+         let disc = CIFilter(name: "CIDiscBlur") {
+        disc.setValue(masked.clampedToExtent(), forKey: kCIInputImageKey)
+        disc.setValue(radius * 0.90, forKey: kCIInputRadiusKey)
+        if let dOut = clean(disc.outputImage),
+           let gOut = gaussOut,
+           let mix = CIFilter(name: "CIColorMatrix") {
+          let discAlpha: CGFloat = bokehStyle == "heptagonal" ? 0.55 : 0.35
+          mix.setValue(dOut, forKey: kCIInputImageKey)
+          mix.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+          mix.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+          mix.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+          mix.setValue(CIVector(x: 0, y: 0, z: 0, w: discAlpha), forKey: "inputAVector")
+          return (mix.outputImage ?? dOut).composited(over: gOut).cropped(to: smallRect)
+        }
+      }
+      return gaussOut ?? smallImage
+    }
+
+    // 3 progressive depth tiers: near (0.42x), mid (0.72x), far (1.0x) matching 22px @50mm f/1.4.
+    let farRadius = max(1.4, bokehStrength * 22.0 * Double(scaleRef) * Double(downScale))
+    let nearLayer = zeroHaloLayer(minCoc: 0.08, radius: max(1.0, farRadius * 0.42), useDiscStyle: false)
+    let midLayer = zeroHaloLayer(minCoc: 0.28, radius: max(1.2, farRadius * 0.72), useDiscStyle: false)
+    let farLayer = zeroHaloLayer(minCoc: 0.52, radius: farRadius, useDiscStyle: true)
+
+    func upscale(_ img: CIImage) -> CIImage {
+      img
+        .clampedToExtent()
+        .transformed(by: CGAffineTransform(scaleX: outW / smallW, y: outH / smallH))
+        .cropped(to: outRect)
+    }
+
+    let cocFull = rawCocCI
+      .clampedToExtent()
+      .transformed(by: CGAffineTransform(scaleX: outW / CGFloat(cw), y: outH / CGFloat(ch)))
+      .cropped(to: outRect)
+      .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(1.0, 1.4 * Double(scaleRef))])
+      .cropped(to: outRect)
+
+    func blend(fg: CIImage, bg: CIImage, mask: CIImage) -> CIImage {
+      guard let f = CIFilter(name: "CIBlendWithMask") else { return bg }
+      f.setValue(fg, forKey: kCIInputImageKey)
+      f.setValue(bg, forKey: kCIInputBackgroundImageKey)
+      f.setValue(mask, forKey: kCIInputMaskImageKey)
+      return f.outputImage?.cropped(to: outRect) ?? bg
+    }
+
+    var out = image
+    out = blend(fg: upscale(nearLayer), bg: out, mask: cocAlphaMask(start: 0.06, width: 0.30, source: cocFull, rect: outRect))
+    out = blend(fg: upscale(midLayer), bg: out, mask: cocAlphaMask(start: 0.30, width: 0.32, source: cocFull, rect: outRect))
+    out = blend(fg: upscale(farLayer), bg: out, mask: cocAlphaMask(start: 0.56, width: 0.34, source: cocFull, rect: outRect))
+    return out
+  }
+
+  private func maskCoverageRatio(_ buffer: CVPixelBuffer) -> Double? {
     let testCI = CIImage(cvPixelBuffer: buffer)
-    guard let avg = CIFilter(name: "CIAreaAverage") else { return true }
+    guard let avg = CIFilter(name: "CIAreaAverage") else { return nil }
     avg.setValue(testCI, forKey: kCIInputImageKey)
     avg.setValue(CIVector(cgRect: testCI.extent), forKey: kCIInputExtentKey)
-    guard let out = avg.outputImage else { return true }
+    guard let out = avg.outputImage else { return nil }
     var px = [UInt8](repeating: 0, count: 4)
     photoGpuContext.render(
       out,
@@ -959,7 +1304,11 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       format: .RGBA8,
       colorSpace: CGColorSpaceCreateDeviceRGB()
     )
-    let fgRatio = Double(px[0]) / 255.0
+    return Double(px[0]) / 255.0
+  }
+
+  private func maskHasUsableCoverage(_ buffer: CVPixelBuffer) -> Bool {
+    guard let fgRatio = maskCoverageRatio(buffer) else { return true }
     return fgRatio >= 0.03 && fgRatio <= 0.94
   }
 
@@ -990,14 +1339,40 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
     let handler = VNImageRequestHandler(cgImage: proxy, options: [:])
     var rawMaskBuffer: CVPixelBuffer?
 
-    // 1. Prefer salient foreground instance mask (iOS 17+) for true plane/object separation.
+    // 1. Prefer salient foreground instance mask (iOS 17+), filtering down to dominant subject(s)
+    // so distant background people and tiny stray desk props get cleanly blurred.
     if #available(iOS 17.0, *) {
       let fgRequest = VNGenerateForegroundInstanceMaskRequest()
       do {
         try handler.perform([fgRequest])
         if let obs = fgRequest.results?.first, !obs.allInstances.isEmpty {
+          var selectedInstances = obs.allInstances
+          if obs.allInstances.count > 1 {
+            var areas: [(Int, Double)] = []
+            var maxArea = 0.0
+            for idx in obs.allInstances {
+              if let singleMask = try? obs.generateScaledMaskForImage(
+                forInstances: IndexSet(integer: idx),
+                from: handler
+              ),
+                 let ratio = self.maskCoverageRatio(singleMask) {
+                areas.append((idx, ratio))
+                if ratio > maxArea { maxArea = ratio }
+              }
+            }
+            if maxArea > 0.03 {
+              let threshold = max(0.03, maxArea * 0.45)
+              var kept = IndexSet()
+              for (idx, ratio) in areas where ratio >= threshold {
+                kept.insert(idx)
+              }
+              if !kept.isEmpty {
+                selectedInstances = kept
+              }
+            }
+          }
           let candidate = try obs.generateScaledMaskForImage(
-            forInstances: obs.allInstances,
+            forInstances: selectedInstances,
             from: handler
           )
           if self.maskHasUsableCoverage(candidate) {
@@ -2522,5 +2897,386 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
       attrText.draw(at: origin)
     }
     return CIImage(image: uiImage)
+  }
+}
+
+// MARK: - Native Hardware Depth Map Capture via AVCapturePhotoOutput (LiDAR / Dual / Triple / TrueDepth)
+
+private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate {
+  private let sessionQueue = DispatchQueue(label: "com.neizshya.vintagecamera.depthSession")
+  private var session: AVCaptureSession?
+  private var photoOutput: AVCapturePhotoOutput?
+  private var activeResult: FlutterResult?
+  private var activeOutputPath: String = ""
+  private var activeDepthOutputPath: String = ""
+  private var activeIsFront: Bool = false
+  private var timeoutWorkItem: DispatchWorkItem?
+  private var fallbackOrientation: UIDeviceOrientation = .portrait
+
+  func updateFallbackOrientation(_ orientation: UIDeviceOrientation) {
+    sessionQueue.async { [weak self] in
+      self?.fallbackOrientation = orientation
+    }
+  }
+
+  private func discoverDepthDevice(isFront: Bool) -> AVCaptureDevice? {
+    let position: AVCaptureDevice.Position = isFront ? .front : .back
+    let deviceTypes: [AVCaptureDevice.DeviceType]
+    if isFront {
+      deviceTypes = [.builtInTrueDepthCamera]
+    } else if #available(iOS 15.4, *) {
+      deviceTypes = [
+        .builtInTripleCamera,
+        .builtInLiDARDepthCamera,
+        .builtInDualWideCamera,
+        .builtInDualCamera,
+      ]
+    } else {
+      deviceTypes = [
+        .builtInTripleCamera,
+        .builtInDualWideCamera,
+        .builtInDualCamera,
+      ]
+    }
+
+    let discovery = AVCaptureDevice.DiscoverySession(
+      deviceTypes: deviceTypes,
+      mediaType: .video,
+      position: position
+    )
+    for device in discovery.devices {
+      if device.formats.contains(where: { !$0.supportedDepthDataFormats.isEmpty }) {
+        return device
+      }
+    }
+    return nil
+  }
+
+  func hasDepthCamera(isFront: Bool) -> Bool {
+    return discoverDepthDevice(isFront: isFront) != nil
+  }
+
+  func capture(
+    outputPath: String,
+    depthOutputPath: String,
+    isFront: Bool,
+    zoom: Double,
+    flashModeRaw: String,
+    exposureOffset: Double,
+    focusX: Double?,
+    focusY: Double?,
+    result: @escaping FlutterResult
+  ) {
+    sessionQueue.async { [weak self] in
+      guard let self = self else { return }
+      guard self.activeResult == nil else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "BUSY", message: "Depth capture already running", details: nil))
+        }
+        return
+      }
+
+      guard let device = self.discoverDepthDevice(isFront: isFront) else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "DEPTH_UNAVAILABLE", message: "No hardware depth camera", details: nil))
+        }
+        return
+      }
+
+      // Select highest-resolution 4:3 photo format with depth delivery support.
+      let depthFormats = device.formats.filter { !$0.supportedDepthDataFormats.isEmpty }
+      let bestFormat = depthFormats.max { a, b in
+        let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
+        let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+        let ra = Double(da.width) / max(1.0, Double(da.height))
+        let rb = Double(db.width) / max(1.0, Double(db.height))
+        let a43 = abs(ra - (4.0 / 3.0)) < 0.06
+        let b43 = abs(rb - (4.0 / 3.0)) < 0.06
+        if a43 != b43 { return !a43 }
+        return Int64(da.width) * Int64(da.height) < Int64(db.width) * Int64(db.height)
+      }
+
+      let captureSession = AVCaptureSession()
+      captureSession.beginConfiguration()
+      captureSession.sessionPreset = .inputPriority
+
+      guard let input = try? AVCaptureDeviceInput(device: device),
+            captureSession.canAddInput(input) else {
+        captureSession.commitConfiguration()
+        DispatchQueue.main.async {
+          result(FlutterError(code: "INPUT_FAILED", message: "Cannot attach depth camera input", details: nil))
+        }
+        return
+      }
+      captureSession.addInput(input)
+
+      let output = AVCapturePhotoOutput()
+      guard captureSession.canAddOutput(output) else {
+        captureSession.commitConfiguration()
+        DispatchQueue.main.async {
+          result(FlutterError(code: "OUTPUT_FAILED", message: "Cannot attach depth photo output", details: nil))
+        }
+        return
+      }
+      captureSession.addOutput(output)
+
+      do {
+        try device.lockForConfiguration()
+        if let best = bestFormat {
+          device.activeFormat = best
+          let dispFormats = best.supportedDepthDataFormats.filter { fmt in
+            let sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription)
+            return sub == kCVPixelFormatType_DisparityFloat32
+              || sub == kCVPixelFormatType_DisparityFloat16
+          }
+          let candidates = dispFormats.isEmpty ? best.supportedDepthDataFormats : dispFormats
+          if let bestDepth = candidates.max(by: { a, b in
+            let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
+            let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+            return Int64(da.width) * Int64(da.height) < Int64(db.width) * Int64(db.height)
+          }) {
+            device.activeDepthDataFormat = bestDepth
+          }
+        }
+
+        // Map Flutter's 1x wide zoom onto virtual multi-camera wide lens factor.
+        var targetZoom = CGFloat(max(1.0, zoom))
+        if device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera,
+           let wideFactor = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+          targetZoom *= CGFloat(truncating: wideFactor)
+        }
+        let clampedZoom = max(
+          device.minAvailableVideoZoomFactor,
+          min(device.maxAvailableVideoZoomFactor, targetZoom)
+        )
+        device.videoZoomFactor = clampedZoom
+
+        let clampedEv = Float(
+          max(Double(device.minExposureTargetBias), min(Double(device.maxExposureTargetBias), exposureOffset))
+        )
+        device.setExposureTargetBias(clampedEv, completionHandler: nil)
+
+        if let fx = focusX, let fy = focusY {
+          let ux = max(0.0, min(1.0, fx))
+          let uy = max(0.0, min(1.0, fy))
+          let angle = Int(self.currentVideoRotationAngle())
+          let sensorPoint: CGPoint
+          switch (angle, isFront) {
+          case (270, false): sensorPoint = CGPoint(x: 1.0 - uy, y: ux)
+          case (270, true):  sensorPoint = CGPoint(x: 1.0 - uy, y: 1.0 - ux)
+          case (0, false):   sensorPoint = CGPoint(x: ux, y: uy)
+          case (0, true):    sensorPoint = CGPoint(x: 1.0 - ux, y: uy)
+          case (180, false): sensorPoint = CGPoint(x: 1.0 - ux, y: 1.0 - uy)
+          case (180, true):  sensorPoint = CGPoint(x: ux, y: 1.0 - uy)
+          case (_, true):    sensorPoint = CGPoint(x: uy, y: ux)
+          default:           sensorPoint = CGPoint(x: uy, y: 1.0 - ux)
+          }
+          if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = sensorPoint
+            if device.isFocusModeSupported(.autoFocus) {
+              device.focusMode = .autoFocus
+            }
+          }
+          if device.isExposurePointOfInterestSupported {
+            device.exposurePointOfInterest = sensorPoint
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+              device.exposureMode = .continuousAutoExposure
+            }
+          }
+        }
+        device.unlockForConfiguration()
+      } catch {
+        captureSession.commitConfiguration()
+        DispatchQueue.main.async {
+          result(FlutterError(code: "CONFIG_FAILED", message: error.localizedDescription, details: nil))
+        }
+        return
+      }
+
+      if output.isDepthDataDeliverySupported {
+        output.isDepthDataDeliveryEnabled = true
+      } else {
+        captureSession.commitConfiguration()
+        DispatchQueue.main.async {
+          result(FlutterError(code: "DEPTH_UNAVAILABLE", message: "Depth delivery unsupported for format", details: nil))
+        }
+        return
+      }
+      captureSession.commitConfiguration()
+
+      if let conn = output.connection(with: .video) {
+        let angle = self.currentVideoRotationAngle()
+        if #available(iOS 17.0, *), conn.isVideoRotationAngleSupported(angle) {
+          conn.videoRotationAngle = angle
+        } else if conn.isVideoOrientationSupported {
+          conn.videoOrientation = self.videoOrientation(forAngle: angle)
+        }
+        if isFront && conn.isVideoMirroringSupported {
+          conn.isVideoMirrored = true
+        }
+      }
+
+      self.session = captureSession
+      self.photoOutput = output
+      self.activeResult = result
+      self.activeOutputPath = outputPath
+      self.activeDepthOutputPath = depthOutputPath
+      self.activeIsFront = isFront
+
+      captureSession.startRunning()
+
+      let timeout = DispatchWorkItem { [weak self] in
+        self?.finish(payload: nil, error: FlutterError(code: "DEPTH_TIMEOUT", message: "Depth capture timed out", details: nil))
+      }
+      self.timeoutWorkItem = timeout
+      self.sessionQueue.asyncAfter(deadline: .now() + 5.0, execute: timeout)
+
+      // Allow AF/AE/LiDAR depth maps a brief settle window after session startup.
+      self.sessionQueue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        guard let self = self, self.activeResult != nil, let activeOutput = self.photoOutput else { return }
+        let settings: AVCapturePhotoSettings
+        if activeOutput.availablePhotoCodecTypes.contains(.hevc) {
+          settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+        } else {
+          settings = AVCapturePhotoSettings()
+        }
+        settings.isDepthDataDeliveryEnabled = true
+        settings.embedsDepthDataInPhoto = true
+        settings.isDepthDataFiltered = true
+
+        let desiredFlash: AVCaptureDevice.FlashMode = {
+          switch flashModeRaw {
+          case "always": return .on
+          case "auto": return .auto
+          default: return .off
+          }
+        }()
+        if activeOutput.supportedFlashModes.contains(desiredFlash) {
+          settings.flashMode = desiredFlash
+        }
+        activeOutput.capturePhoto(with: settings, delegate: self)
+      }
+    }
+  }
+
+  private func currentVideoRotationAngle() -> CGFloat {
+    let live = UIDevice.current.orientation
+    let effective: UIDeviceOrientation =
+      (live == .portrait || live == .portraitUpsideDown
+        || live == .landscapeLeft || live == .landscapeRight)
+      ? live
+      : fallbackOrientation
+    switch effective {
+    case .portrait: return 90
+    case .landscapeLeft: return 0
+    case .landscapeRight: return 180
+    case .portraitUpsideDown: return 270
+    default: return 90
+    }
+  }
+
+  private func videoOrientation(forAngle angle: CGFloat) -> AVCaptureVideoOrientation {
+    switch Int(angle) {
+    case 0: return .landscapeRight
+    case 180: return .landscapeLeft
+    case 270: return .portraitUpsideDown
+    default: return .portrait
+    }
+  }
+
+  private func finish(payload: [String: Any]?, error: FlutterError?) {
+    timeoutWorkItem?.cancel()
+    timeoutWorkItem = nil
+    let callback = activeResult
+    activeResult = nil
+    let activeSession = session
+    session = nil
+    photoOutput = nil
+    activeSession?.stopRunning()
+
+    guard let callback = callback else { return }
+    DispatchQueue.main.async {
+      if let error = error {
+        callback(error)
+      } else {
+        callback(payload)
+      }
+    }
+  }
+
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishProcessingPhoto photo: AVCapturePhoto,
+    error: Error?
+  ) {
+    sessionQueue.async { [weak self] in
+      guard let self = self else { return }
+      if let error = error {
+        self.finish(
+          payload: nil,
+          error: FlutterError(code: "CAPTURE_FAILED", message: error.localizedDescription, details: nil)
+        )
+        return
+      }
+      guard let fileData = photo.fileDataRepresentation() else {
+        self.finish(
+          payload: nil,
+          error: FlutterError(code: "EMPTY_PHOTO", message: "No photo data returned", details: nil)
+        )
+        return
+      }
+
+      let photoURL = URL(fileURLWithPath: self.activeOutputPath)
+      do {
+        try? FileManager.default.removeItem(at: photoURL)
+        try fileData.write(to: photoURL, options: .atomic)
+      } catch {
+        self.finish(
+          payload: nil,
+          error: FlutterError(code: "WRITE_FAILED", message: error.localizedDescription, details: nil)
+        )
+        return
+      }
+
+      var hasDepth = false
+      if let rawDepth = photo.depthData {
+        let converted = rawDepth.converting(toDepthDataType: kCVPixelFormatType_DisparityFloat32)
+        let exifRaw = (photo.metadata[kCGImagePropertyOrientation as String] as? UInt32) ?? 1
+        let cgOrient = CGImagePropertyOrientation(rawValue: exifRaw) ?? .up
+        let aligned = converted.applyingExifOrientation(cgOrient)
+        let pb = aligned.depthDataMap
+
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let w = CVPixelBufferGetWidth(pb)
+        let h = CVPixelBufferGetHeight(pb)
+        let bpr = CVPixelBufferGetBytesPerRow(pb)
+        if w >= 16, h >= 16, let base = CVPixelBufferGetBaseAddress(pb) {
+          var outData = Data(capacity: 8 + w * h * 4)
+          var wu = UInt32(w)
+          var hu = UInt32(h)
+          withUnsafeBytes(of: &wu) { outData.append(contentsOf: $0) }
+          withUnsafeBytes(of: &hu) { outData.append(contentsOf: $0) }
+          for y in 0..<h {
+            let rowPtr = base.advanced(by: y * bpr)
+            outData.append(rowPtr.assumingMemoryBound(to: UInt8.self), count: w * 4)
+          }
+          let depthURL = URL(fileURLWithPath: self.activeDepthOutputPath)
+          try? FileManager.default.removeItem(at: depthURL)
+          if (try? outData.write(to: depthURL, options: .atomic)) != nil {
+            hasDepth = true
+          }
+        }
+      }
+
+      self.finish(
+        payload: [
+          "sourcePath": self.activeOutputPath,
+          "depthPath": hasDepth ? self.activeDepthOutputPath : "",
+          "hasDepth": hasDepth,
+        ],
+        error: nil
+      )
+    }
   }
 }

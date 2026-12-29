@@ -11,11 +11,13 @@ import 'services/metadata_service.dart';
 import 'services/video_processor.dart';
 import 'ui/screens/camera_screen.dart';
 import 'ui/theme/camera_theme.dart';
+import 'ui/widgets/device_orientation_scope.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ]);
@@ -63,6 +65,10 @@ class VintageCameraApp extends StatelessWidget {
         )..add(const CameraInitialized()),
         child: const CameraScreen(),
       ),
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        return UpsideDownOrientationAdapter(child: child);
+      },
     );
   }
 }

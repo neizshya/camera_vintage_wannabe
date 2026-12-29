@@ -2,6 +2,18 @@ import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// Result from native iOS `AVCapturePhotoOutput` hardware depth photo capture.
+class DepthPhotoResult {
+  const DepthPhotoResult({
+    required this.sourcePath,
+    this.depthPath,
+  });
+
+  final String sourcePath;
+  final String? depthPath;
+}
 
 /// Hardware ranges and current live readings for manual Focus & Exposure.
 class ManualCameraCapabilities {
@@ -376,6 +388,73 @@ class CameraService {
     }
     final file = await active.takePicture();
     return file.path;
+  }
+
+  /// Checks whether the active lens facing supports native iOS hardware depth maps
+  /// (LiDAR / Dual / Triple / TrueDepth via `AVCapturePhotoOutput`).
+  Future<bool> hasDepthCamera() async {
+    if (!Platform.isIOS) return false;
+    try {
+      final ok = await _manualChannel.invokeMethod<bool>(
+        'hasDepthCamera',
+        <String, Object>{
+          'isFront': _currentDirection == CameraLensDirection.front,
+        },
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Captures a high-resolution photo plus aligned `DisparityFloat32` sidecar depth map
+  /// using native `AVCapturePhotoOutput`. Caller must dispose the active preview controller
+  /// first so AVFoundation can acquire the virtual depth camera cleanly.
+  Future<DepthPhotoResult?> captureDepthPhoto({
+    required double zoom,
+    required FlashMode flashMode,
+    required double exposureOffset,
+    Offset? focusPoint,
+  }) async {
+    if (!Platform.isIOS) return null;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final outPhoto = '${tempDir.path}/depth_raw_$ts.heic';
+      final outDepth = '${tempDir.path}/depth_raw_$ts.depth';
+      final flashRaw = switch (flashMode) {
+        FlashMode.always => 'always',
+        FlashMode.auto => 'auto',
+        _ => 'off',
+      };
+      final map = await _manualChannel.invokeMapMethod<String, dynamic>(
+        'captureDepthPhoto',
+        <String, Object>{
+          'outputPath': outPhoto,
+          'depthOutputPath': outDepth,
+          'isFront': _currentDirection == CameraLensDirection.front,
+          'zoom': zoom,
+          'flashMode': flashRaw,
+          'exposureOffset': exposureOffset,
+          if (focusPoint != null) 'focusX': focusPoint.dx.clamp(0.0, 1.0),
+          if (focusPoint != null) 'focusY': focusPoint.dy.clamp(0.0, 1.0),
+        },
+      );
+      final src = map?['sourcePath'] as String?;
+      if (src == null || src.isEmpty) return null;
+      final hasDepth = (map?['hasDepth'] as bool?) ?? false;
+      final dPath = map?['depthPath'] as String?;
+      return DepthPhotoResult(
+        sourcePath: src,
+        depthPath: (hasDepth && dPath != null && dPath.isNotEmpty) ? dPath : null,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
   }
 
   Future<void> startVideoRecording() async {
