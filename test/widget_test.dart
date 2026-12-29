@@ -132,27 +132,13 @@ void main() {
       findsOneWidget,
     );
 
-    // Open Lens tab and verify semicircular zoom dial & Contax G2 lenses appear.
+    // Open Lens tab and verify Contax G2 lenses appear.
     await tester.tap(find.byKey(const ValueKey('gear_tab_lens')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('lens_zoom_arc_dial')), findsOneWidget);
     expect(find.byKey(const ValueKey('lens_card_zeiss_45_planar')), findsOneWidget);
     expect(find.text('28mm Biogon'), findsOneWidget);
     expect(find.text('EF 28-90mm (28mm)'), findsNothing);
-
-    // Drag the zoom ring left (clockwise like a real lens barrel) to zoom in.
-    await tester.drag(
-      find.byKey(const ValueKey('lens_zoom_arc_dial')),
-      const Offset(-90, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(find.textContaining('RESET'), findsOneWidget);
-
-    // Switch back to Camera tab -> zoom dial hides cleanly.
-    await tester.tap(find.byKey(const ValueKey('gear_tab_camera')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('lens_zoom_arc_dial')), findsNothing);
 
     // Switch back to Camera tab and scroll to fixed-lens Olympus µ-II.
     await tester.tap(find.byKey(const ValueKey('gear_tab_camera')));

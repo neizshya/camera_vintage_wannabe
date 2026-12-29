@@ -13,7 +13,6 @@ import '../../bloc/camera_state.dart';
 import '../../models/video_settings.dart';
 import '../theme/camera_theme.dart';
 import '../widgets/gear_selector_bar.dart';
-import '../widgets/lens_zoom_arc_dial.dart';
 import '../widgets/pro_control_bar.dart';
 import '../widgets/viewfinder_overlay.dart';
 import 'preview_screen.dart';
@@ -31,7 +30,6 @@ class _CameraScreenState extends State<CameraScreen>
   Timer? _polaroidDismissTimer;
   String? _savedBannerText;
   Timer? _savedBannerTimer;
-  GearTab _activeGearTab = GearTab.camera;
 
   @override
   void initState() {
@@ -140,82 +138,134 @@ class _CameraScreenState extends State<CameraScreen>
           },
           builder: (context, state) {
             final bloc = context.read<CameraBloc>();
+            final media = MediaQuery.of(context);
+            final isCompactLandscape =
+                media.orientation == Orientation.landscape &&
+                    media.size.height < 520;
 
-            return Column(
-              children: [
-                _buildRetroTopPlate(context, state),
-                Expanded(
-                  child: Container(
-                    width: double.infinity,
-                    color: const Color(0xFF11100F),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
+            final viewfinderArea = Container(
+              width: double.infinity,
+              color: const Color(0xFF11100F),
+              padding: EdgeInsets.symmetric(
+                horizontal: isCompactLandscape ? 8 : 14,
+                vertical: isCompactLandscape ? 4 : 6,
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  ViewfinderOverlay(
+                    controller: bloc.cameraController,
+                    status: state.status,
+                    filter: state.activeFilter,
+                    statusMessage: state.errorMessage,
+                    savedBannerText: _savedBannerText,
+                    onSavedBannerTap: () {
+                      _dismissSavedBanner();
+                      _openPreview(context, state);
+                    },
+                    exposureOffset: state.exposureOffset,
+                    minExposureOffset: state.minExposureOffset,
+                    maxExposureOffset: state.maxExposureOffset,
+                    isAeLocked: state.isAeLocked,
+                    isAfLocked: state.isAfLocked,
+                    isManualExposure: state.isManualExposure,
+                    manualIso: state.manualIso,
+                    manualShutterSec: state.manualShutterSec,
+                    isManualFocus: state.isManualFocus,
+                    manualFocusPosition: state.manualFocusPosition,
+                    onFocusTap: bloc.focusAt,
+                    onFocusLockLongPress: (pt) =>
+                        bloc.add(ViewfinderFocusLocked(pt)),
+                    onExposureChanged: (ev) =>
+                        bloc.add(ExposureOffsetChanged(ev)),
+                    onRetryInit: () => bloc.add(const CameraInitialized()),
+                    recordingStartedAt: state.recordingStartedAt,
+                    videoFormatLabel: state.isVideoMode
+                        ? '${state.videoResolution.label} ${state.videoFps.label}P'
+                        : null,
+                  ),
+                  if (_developingPolaroidPath != null)
+                    Positioned(
+                      bottom: 8,
+                      child: _PolaroidDevelopingCard(
+                        key: ValueKey(_developingPolaroidPath),
+                        filePath: _developingPolaroidPath!,
+                        onTap: () {
+                          _dismissPolaroidDevelop();
+                          _openPreview(context, state);
+                        },
+                        onClose: _dismissPolaroidDevelop,
+                      ),
                     ),
-                    child: Stack(
-                      alignment: Alignment.center,
+                ],
+              ),
+            );
+
+            if (isCompactLandscape) {
+              return Row(
+                children: [
+                  Expanded(
+                    child: Column(
                       children: [
-                        ViewfinderOverlay(
-                          controller: bloc.cameraController,
-                          status: state.status,
-                          filter: state.activeFilter,
-                          statusMessage: state.errorMessage,
-                          savedBannerText: _savedBannerText,
-                          onSavedBannerTap: () {
-                            _dismissSavedBanner();
-                            _openPreview(context, state);
-                          },
-                          exposureOffset: state.exposureOffset,
-                          isAeLocked: state.isAeLocked,
-                          isAfLocked: state.isAfLocked,
-                          isManualExposure: state.isManualExposure,
-                          manualIso: state.manualIso,
-                          manualShutterSec: state.manualShutterSec,
-                          isManualFocus: state.isManualFocus,
-                          manualFocusPosition: state.manualFocusPosition,
-                          isZoomDialOpen: _activeGearTab == GearTab.lens &&
-                              _developingPolaroidPath == null,
-                          onFocusTap: bloc.focusAt,
-                          onRetryInit: () => bloc.add(const CameraInitialized()),
-                          recordingStartedAt: state.recordingStartedAt,
-                          videoFormatLabel: state.isVideoMode
-                              ? '${state.videoResolution.label} ${state.videoFps.label}P'
-                              : null,
+                        _buildRetroTopPlate(
+                          context,
+                          state,
+                          onLcdTap: () => _showGearSheet(context, bloc),
                         ),
-                        if (_activeGearTab == GearTab.lens &&
-                            _developingPolaroidPath == null)
-                          Positioned(
-                            bottom: 0,
-                            child: LensZoomArcDial(
-                              currentZoom: state.currentZoom,
-                              minZoom: state.minZoomLevel,
-                              maxZoom: state.maxZoomLevel,
-                              defaultLensZoom: state.selectedLens.zoomLevel,
-                              effectiveFocalLengthMm:
-                                  state.effectiveFocalLengthMm,
-                              baseLensFocalLengthMm:
-                                  state.selectedLens.focalLengthMm,
-                              onZoomChanged: (zoom) =>
-                                  bloc.add(ZoomLevelChanged(zoom)),
-                            ),
-                          ),
-                        if (_developingPolaroidPath != null)
-                          Positioned(
-                            bottom: 8,
-                            child: _PolaroidDevelopingCard(
-                              key: ValueKey(_developingPolaroidPath),
-                              filePath: _developingPolaroidPath!,
-                              onTap: () {
-                                _dismissPolaroidDevelop();
-                                _openPreview(context, state);
-                              },
-                              onClose: _dismissPolaroidDevelop,
+                        Expanded(child: viewfinderArea),
+                        if (state.isProMode)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: ProControlBar(
+                              exposureOffset: state.exposureOffset,
+                              minExposureOffset: state.minExposureOffset,
+                              maxExposureOffset: state.maxExposureOffset,
+                              isAeLocked: state.isAeLocked,
+                              isAfLocked: state.isAfLocked,
+                              supportsManualFocus: state.supportsManualFocus,
+                              supportsManualExposure:
+                                  state.supportsManualExposure,
+                              isManualFocus: state.isManualFocus,
+                              manualFocusPosition: state.manualFocusPosition,
+                              isManualExposure: state.isManualExposure,
+                              manualIso: state.manualIso,
+                              manualShutterSec: state.manualShutterSec,
+                              minIso: state.minIso,
+                              maxIso: state.maxIso,
+                              minShutterSec: state.minShutterSec,
+                              maxShutterSec: state.maxShutterSec,
+                              onExposureChanged: (ev) =>
+                                  bloc.add(ExposureOffsetChanged(ev)),
+                              onExposureReset: () =>
+                                  bloc.add(const ExposureOffsetChanged(0.0)),
+                              onAeLockToggled: () =>
+                                  bloc.add(const AeLockToggled()),
+                              onAfLockToggled: () =>
+                                  bloc.add(const AfLockToggled()),
+                              onManualFocusChanged: (pos) =>
+                                  bloc.add(ManualFocusChanged(pos)),
+                              onManualFocusReset: () =>
+                                  bloc.add(const ManualFocusReset()),
+                              onManualIsoChanged: (iso) =>
+                                  bloc.add(ManualIsoChanged(iso)),
+                              onManualShutterChanged: (sec) =>
+                                  bloc.add(ManualShutterChanged(sec)),
+                              onManualExposureReset: () =>
+                                  bloc.add(const ManualExposureReset()),
                             ),
                           ),
                       ],
                     ),
                   ),
-                ),
+                  _buildLandscapeGrip(context, state, bloc),
+                ],
+              );
+            }
+
+            return Column(
+              children: [
+                _buildRetroTopPlate(context, state),
+                Expanded(child: viewfinderArea),
                 _buildRetroBottomDeck(context, state),
               ],
             );
@@ -225,8 +275,166 @@ class _CameraScreenState extends State<CameraScreen>
     );
   }
 
+  Widget _buildLandscapeGrip(
+    BuildContext context,
+    CameraState state,
+    CameraBloc bloc,
+  ) {
+    return Container(
+      width: 98,
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF1F1E1B), Color(0xFF141311)],
+        ),
+        border: Border(
+          left: BorderSide(color: Color(0xFF34312C), width: 1),
+        ),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          // Quick mode toggle & gear sheet trigger
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                onTap: state.isRecording
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        bloc.add(
+                          CaptureModeChanged(
+                            state.isVideoMode
+                                ? CaptureMode.photo
+                                : CaptureMode.video,
+                          ),
+                        );
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0E0D0C),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: state.isVideoMode
+                          ? const Color(0xFFD93829)
+                          : CameraThemeTokens.accent,
+                    ),
+                  ),
+                  child: Text(
+                    state.isVideoMode ? 'VIDEO' : 'PHOTO',
+                    style: const TextStyle(
+                      fontFamily: 'Courier',
+                      color: CameraThemeTokens.textPrimary,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              GestureDetector(
+                onTap: state.isRecording
+                    ? null
+                    : () => _showGearSheet(context, bloc),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF23211D),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFF3E3A34)),
+                  ),
+                  child: const Text(
+                    'GEAR',
+                    style: TextStyle(
+                      fontFamily: 'Courier',
+                      color: CameraThemeTokens.textSecondary,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          _buildMainShutterOrRecButton(context, state),
+          _GalleryThumbButton(
+            latestAsset:
+                state.galleryAssets.isNotEmpty ? state.galleryAssets.first : null,
+            fallbackFilePath: state.lastCapturedPhoto?.filePath,
+            latestCapturedAt: state.lastCapturedPhoto?.capturedAt,
+            photoCount: state.galleryAssets.length,
+            onTap: state.isRecording
+                ? () {}
+                : () {
+                    if (state.hasPreviewablePhotos) {
+                      _openPreview(context, state);
+                    } else {
+                      bloc.add(const GalleryOpened());
+                    }
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showGearSheet(BuildContext context, CameraBloc bloc) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF191815),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (_) => BlocProvider.value(
+        value: bloc,
+        child: BlocBuilder<CameraBloc, CameraState>(
+          builder: (ctx, sheetState) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: GearSelectorBar(
+                availableCameras: sheetState.availableCameras,
+                availableFilms: sheetState.availableFilms,
+                selectedCamera: sheetState.selectedCamera,
+                selectedLens: sheetState.selectedLens,
+                selectedFilm: sheetState.selectedFilm,
+                isVideoMode: sheetState.isVideoMode,
+                isRecording: sheetState.isRecording,
+                onCameraSelected: (camera) {
+                  HapticFeedback.selectionClick();
+                  bloc.add(VintageCameraSelected(camera));
+                },
+                onLensSelected: (lens) {
+                  HapticFeedback.selectionClick();
+                  bloc.add(LensSelected(lens));
+                },
+                onFilmSelected: (film) {
+                  HapticFeedback.selectionClick();
+                  bloc.add(FilmSelected(film));
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Classic 90s camera metal top-plate with monochrome backlit LCD + switches.
-  Widget _buildRetroTopPlate(BuildContext context, CameraState state) {
+  Widget _buildRetroTopPlate(
+    BuildContext context,
+    CameraState state, {
+    VoidCallback? onLcdTap,
+  }) {
     final bloc = context.read<CameraBloc>();
     final expCount = (state.shotCount + 1).toString().padLeft(2, '0');
 
@@ -245,8 +453,11 @@ class _CameraScreenState extends State<CameraScreen>
       child: Row(
         children: [
           Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onLcdTap,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0xFF181F19),
                 borderRadius: BorderRadius.circular(6),
@@ -260,7 +471,7 @@ class _CameraScreenState extends State<CameraScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '${state.selectedCamera.name} • ${state.isZoomedFromLensDefault ? '${state.effectiveFocalLengthMm}mm (${state.currentZoom.toStringAsFixed(1)}×)' : state.selectedLens.focalLength} • ${state.selectedFilm.name}',
+                    '${state.selectedCamera.name} • ${state.selectedLens.focalLength} • ${state.selectedFilm.name}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -340,6 +551,7 @@ class _CameraScreenState extends State<CameraScreen>
                   ),
                 ],
               ),
+            ),
             ),
           ),
           const SizedBox(width: 2),
@@ -468,9 +680,6 @@ class _CameraScreenState extends State<CameraScreen>
             onFilmSelected: (film) {
               HapticFeedback.selectionClick();
               bloc.add(FilmSelected(film));
-            },
-            onTabChanged: (tab) {
-              setState(() => _activeGearTab = tab);
             },
           ),
           AnimatedSize(

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:equatable/equatable.dart';
 
 import '../models/camera_lens.dart';
@@ -63,15 +65,6 @@ final class LensSelected extends CameraEvent {
 
   @override
   List<Object?> get props => [lens];
-}
-
-final class ZoomLevelChanged extends CameraEvent {
-  const ZoomLevelChanged(this.zoom);
-
-  final double zoom;
-
-  @override
-  List<Object?> get props => [zoom];
 }
 
 final class FilmSelected extends CameraEvent {
@@ -191,4 +184,22 @@ final class GalleryAssetsRemoved extends CameraEvent {
 
 final class LastCapturedPhotoCleared extends CameraEvent {
   const LastCapturedPhotoCleared();
+}
+
+final class ViewfinderFocusLocked extends CameraEvent {
+  const ViewfinderFocusLocked(this.normalizedPoint);
+
+  final Offset normalizedPoint;
+
+  @override
+  List<Object?> get props => [normalizedPoint];
+}
+
+final class ViewfinderFocusUnlocked extends CameraEvent {
+  const ViewfinderFocusUnlocked({this.refocusPoint});
+
+  final Offset? refocusPoint;
+
+  @override
+  List<Object?> get props => [refocusPoint];
 }

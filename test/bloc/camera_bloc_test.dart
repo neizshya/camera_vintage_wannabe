@@ -112,7 +112,6 @@ void main() {
         lens: any(named: 'lens'),
         film: any(named: 'film'),
         capturedAt: any(named: 'capturedAt'),
-        effectiveFocalLengthMm: any(named: 'effectiveFocalLengthMm'),
         exposureBias: any(named: 'exposureBias'),
         manualIso: any(named: 'manualIso'),
         manualShutterSec: any(named: 'manualShutterSec'),
@@ -186,7 +185,6 @@ void main() {
           selectedCamera: VintagePresets.holga120n,
           selectedLens: VintagePresets.holga120n.defaultLens,
           selectedFilm: VintagePresets.holga120Color,
-          currentZoom: VintagePresets.holga120n.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -217,7 +215,6 @@ void main() {
       expect: () => [
         CameraState.initial().copyWith(
           selectedLens: VintagePresets.canonEos300.availableLenses[2],
-          currentZoom: VintagePresets.canonEos300.availableLenses[2].zoomLevel,
         ),
       ],
       verify: (_) {
@@ -284,7 +281,6 @@ void main() {
             lens: VintagePresets.canonEos300.defaultLens,
             film: VintagePresets.eos300Gold,
             capturedAt: DateTime(2026, 12, 17, 18, 45),
-            effectiveFocalLengthMm: VintagePresets.canonEos300.defaultLens.focalLengthMm.round(),
             exposureBias: 0.0,
             manualIso: null,
             manualShutterSec: null,
@@ -306,7 +302,6 @@ void main() {
           selectedCamera: VintagePresets.sonyHandycamHi8,
           selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
           selectedFilm: VintagePresets.hi8Tape,
-          currentZoom: VintagePresets.sonyHandycamHi8.defaultLens.zoomLevel,
           isDateStampEnabled: true,
         ),
         CameraState.initial().copyWith(
@@ -315,7 +310,6 @@ void main() {
           selectedCamera: VintagePresets.sonyHandycamHi8,
           selectedLens: VintagePresets.sonyHandycamHi8.defaultLens,
           selectedFilm: VintagePresets.hi8Tape,
-          currentZoom: VintagePresets.sonyHandycamHi8.defaultLens.zoomLevel,
           isDateStampEnabled: true,
         ),
       ],
@@ -421,7 +415,6 @@ void main() {
           selectedCamera: VintagePresets.leicaM6,
           selectedLens: VintagePresets.leicaM6.defaultLens,
           selectedFilm: VintagePresets.m6Classic,
-          currentZoom: VintagePresets.leicaM6.defaultLens.zoomLevel,
         ),
       ],
       verify: (bloc) {
@@ -441,7 +434,6 @@ void main() {
           selectedCamera: VintagePresets.nikonFm2n,
           selectedLens: VintagePresets.nikonFm2n.defaultLens,
           selectedFilm: VintagePresets.fm2nColor,
-          currentZoom: VintagePresets.nikonFm2n.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -462,7 +454,6 @@ void main() {
           selectedCamera: VintagePresets.contaxG2,
           selectedLens: VintagePresets.contaxG2.defaultLens,
           selectedFilm: VintagePresets.g2ZeissPop,
-          currentZoom: VintagePresets.contaxG2.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -483,7 +474,6 @@ void main() {
           selectedCamera: VintagePresets.contaxT2,
           selectedLens: VintagePresets.contaxT2.defaultLens,
           selectedFilm: VintagePresets.t2Sonnar400,
-          currentZoom: VintagePresets.contaxT2.defaultLens.zoomLevel,
           isDateStampEnabled: true,
         ),
       ],
@@ -504,7 +494,6 @@ void main() {
           selectedCamera: VintagePresets.olympusMjuII,
           selectedLens: VintagePresets.olympusMjuII.defaultLens,
           selectedFilm: VintagePresets.mjuSuperia400,
-          currentZoom: VintagePresets.olympusMjuII.defaultLens.zoomLevel,
           isDateStampEnabled: true,
         ),
       ],
@@ -525,7 +514,6 @@ void main() {
           selectedCamera: VintagePresets.lomoLca,
           selectedLens: VintagePresets.lomoLca.defaultLens,
           selectedFilm: VintagePresets.lomoXPro400,
-          currentZoom: VintagePresets.lomoLca.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -546,7 +534,6 @@ void main() {
           selectedCamera: VintagePresets.fujiQuickSnap,
           selectedLens: VintagePresets.fujiQuickSnap.defaultLens,
           selectedFilm: VintagePresets.quickSnap400,
-          currentZoom: VintagePresets.fujiQuickSnap.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -567,7 +554,6 @@ void main() {
           selectedCamera: VintagePresets.polaroid600,
           selectedLens: VintagePresets.polaroid600.defaultLens,
           selectedFilm: VintagePresets.polaroid600Warm,
-          currentZoom: VintagePresets.polaroid600.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -588,7 +574,6 @@ void main() {
           selectedCamera: VintagePresets.holga120n,
           selectedLens: VintagePresets.holga120n.defaultLens,
           selectedFilm: VintagePresets.holga120Color,
-          currentZoom: VintagePresets.holga120n.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -619,7 +604,6 @@ void main() {
           selectedCamera: VintagePresets.panasonicVhsC,
           selectedLens: VintagePresets.panasonicVhsC.defaultLens,
           selectedFilm: VintagePresets.vhsSpTape,
-          currentZoom: VintagePresets.panasonicVhsC.defaultLens.zoomLevel,
           isDateStampEnabled: true,
         ),
       ],
@@ -650,7 +634,6 @@ void main() {
           selectedCamera: VintagePresets.sonyVx1000,
           selectedLens: VintagePresets.sonyVx1000.defaultLens,
           selectedFilm: VintagePresets.miniDv3Ccd,
-          currentZoom: VintagePresets.sonyVx1000.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -681,7 +664,6 @@ void main() {
           selectedCamera: VintagePresets.canonXl1,
           selectedLens: VintagePresets.canonXl1.defaultLens,
           selectedFilm: VintagePresets.xl1FrameMode,
-          currentZoom: VintagePresets.canonXl1.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -712,7 +694,6 @@ void main() {
           selectedCamera: VintagePresets.super8Cine,
           selectedLens: VintagePresets.super8Cine.defaultLens,
           selectedFilm: VintagePresets.super8Kodachrome40,
-          currentZoom: VintagePresets.super8Cine.defaultLens.zoomLevel,
           isDateStampEnabled: false,
         ),
       ],
@@ -861,41 +842,6 @@ void main() {
         ).called(1);
         verify(() => cameraService.resetAutoFocus()).called(1);
         verify(() => cameraService.resetAutoExposure()).called(1);
-      },
-    );
-
-    blocTest<CameraBloc, CameraState>(
-      'ZoomLevelChanged clamps zoom, updates effective focal length, and calls hardware zoom',
-      build: buildBloc,
-      seed: () => CameraState.initial().copyWith(
-        status: CameraStatus.ready,
-        minZoomLevel: 1.0,
-        maxZoomLevel: 8.0,
-        currentZoom: 1.0,
-      ),
-      act: (bloc) {
-        bloc
-          ..add(const ZoomLevelChanged(2.0))
-          ..add(const ZoomLevelChanged(15.0));
-      },
-      expect: () => [
-        CameraState.initial().copyWith(
-          status: CameraStatus.ready,
-          minZoomLevel: 1.0,
-          maxZoomLevel: 8.0,
-          currentZoom: 2.0,
-        ),
-        CameraState.initial().copyWith(
-          status: CameraStatus.ready,
-          minZoomLevel: 1.0,
-          maxZoomLevel: 8.0,
-          currentZoom: 8.0,
-        ),
-      ],
-      verify: (bloc) {
-        expect(bloc.state.effectiveFocalLengthMm, 224); // 28mm * 8x
-        verify(() => cameraService.setZoomLevel(2.0)).called(1);
-        verify(() => cameraService.setZoomLevel(8.0)).called(1);
       },
     );
   });

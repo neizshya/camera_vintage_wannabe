@@ -38,7 +38,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<VideoFpsSelected>(_onVideoFpsSelected);
     on<VintageCameraSelected>(_onVintageCameraSelected);
     on<LensSelected>(_onLensSelected);
-    on<ZoomLevelChanged>(_onZoomLevelChanged);
     on<FilmSelected>(_onFilmSelected);
     on<DateStampToggled>(_onDateStampToggled);
     on<FlashToggled>(_onFlashToggled);
@@ -60,6 +59,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<GalleryAssetRemoved>(_onGalleryAssetRemoved);
     on<GalleryAssetsRemoved>(_onGalleryAssetsRemoved);
     on<LastCapturedPhotoCleared>(_onLastCapturedPhotoCleared);
+    on<ViewfinderFocusLocked>(_onViewfinderFocusLocked);
+    on<ViewfinderFocusUnlocked>(_onViewfinderFocusUnlocked);
   }
 
   final CameraService _cameraService;
@@ -77,15 +78,22 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   VintageCamera _lastVideoCamcorder = VintagePresets.sonyHandycamHi8;
   CameraLens _lastVideoLens = VintagePresets.sonyHandycamHi8.defaultLens;
   FilmStock _lastVideoFilm = VintagePresets.hi8Tape;
+  int _focusRequestId = 0;
 
   CameraController? get cameraController => _cameraService.controller;
 
-  Future<void> focusAt(Offset normalizedPoint) =>
-      _cameraService.setFocusAndExposurePoint(
-        normalizedPoint,
-        focusLocked: state.isAfLocked || state.isManualFocus,
-        exposureLocked: state.isAeLocked || state.isManualExposure,
-      );
+  Future<void> focusAt(Offset normalizedPoint) {
+    if (state.isAfLocked || state.isAeLocked || state.isManualFocus) {
+      add(ViewfinderFocusUnlocked(refocusPoint: normalizedPoint));
+      return Future<void>.value();
+    }
+    _focusRequestId++;
+    return _cameraService.setFocusAndExposurePoint(
+      normalizedPoint,
+      focusLocked: false,
+      exposureLocked: state.isManualExposure,
+    );
+  }
 
   /// Deletes a photo or video from Photos/MediaStore and updates BLoC gallery state.
   Future<bool> deleteGalleryAsset(String assetId) async {
@@ -127,13 +135,10 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     CameraState target,
     Emitter<CameraState> emit, {
     List<AssetEntity>? galleryAssets,
-    bool preserveCurrentZoom = false,
   }) async {
     try {
-      final desiredZoom =
-          preserveCurrentZoom ? target.currentZoom : target.selectedLens.zoomLevel;
       await _cameraService.initialize(
-        initialZoom: desiredZoom,
+        initialZoom: target.selectedLens.zoomLevel,
         initialFlashMode: target.flashMode,
         enableAudio: target.isVideoMode,
         resolutionPreset: _resolutionForState(target),
@@ -167,17 +172,9 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         }
       }
       if (isClosed) return;
-      final minZoom = _cameraService.minZoomLevel;
-      final maxZoom = _cameraService.maxZoomLevel > minZoom
-          ? _cameraService.maxZoomLevel
-          : minZoom;
-      final clampedZoom = desiredZoom.clamp(minZoom, maxZoom).toDouble();
       emit(
         target.copyWith(
           status: CameraStatus.ready,
-          currentZoom: clampedZoom,
-          minZoomLevel: minZoom,
-          maxZoomLevel: maxZoom,
           minExposureOffset: minEv,
           maxExposureOffset: maxEv,
           exposureOffset: clampedEv,
@@ -251,7 +248,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       emit(state.copyWith(status: CameraStatus.loading, clearError: true));
       await Future<void>.delayed(const Duration(milliseconds: 30));
       if (isClosed) return;
-      await _initializeHardwareForState(state, emit, preserveCurrentZoom: true);
+      await _initializeHardwareForState(state, emit);
     }
     if (isClosed) return;
     final recentPhotos = await _safeLoadGallery();
@@ -291,9 +288,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       selectedCamera: nextCamera,
       selectedLens: nextLens,
       selectedFilm: nextFilm,
-      currentZoom: nextLens.zoomLevel
-          .clamp(state.minZoomLevel, state.maxZoomLevel)
-          .toDouble(),
       isDateStampEnabled: nextCamera.defaultDateStamp,
       clearRecordingStart: true,
       clearError: true,
@@ -334,7 +328,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       await _initializeHardwareForState(
         nextState,
         emit,
-        preserveCurrentZoom: true,
       );
     }
   }
@@ -364,7 +357,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       await _initializeHardwareForState(
         nextState,
         emit,
-        preserveCurrentZoom: true,
       );
     }
   }
@@ -456,23 +448,19 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       }
     }
 
-    final clampedZoom = nextLens.zoomLevel
-        .clamp(state.minZoomLevel, state.maxZoomLevel)
-        .toDouble();
     emit(
       state.copyWith(
         status: nextStatus,
         selectedCamera: nextCamera,
         selectedLens: nextLens,
         selectedFilm: nextFilm,
-        currentZoom: clampedZoom,
         isDateStampEnabled: nextCamera.defaultDateStamp,
         clearError: true,
       ),
     );
 
     if (_cameraService.isInitialized) {
-      await _cameraService.setZoomLevel(clampedZoom);
+      await _cameraService.setZoomLevel(nextLens.zoomLevel);
     }
   }
 
@@ -486,48 +474,17 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
     final nextStatus =
         state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
-    final clampedZoom = event.lens.zoomLevel
-        .clamp(state.minZoomLevel, state.maxZoomLevel)
-        .toDouble();
 
     emit(
       state.copyWith(
         status: nextStatus,
         selectedLens: event.lens,
-        currentZoom: clampedZoom,
         clearError: true,
       ),
     );
 
     if (_cameraService.isInitialized) {
-      await _cameraService.setZoomLevel(clampedZoom);
-    }
-  }
-
-  Future<void> _onZoomLevelChanged(
-    ZoomLevelChanged event,
-    Emitter<CameraState> emit,
-  ) async {
-    final safeMin = state.minZoomLevel;
-    final safeMax =
-        state.maxZoomLevel > safeMin ? state.maxZoomLevel : safeMin;
-    final clamped = event.zoom.clamp(safeMin, safeMax).toDouble();
-    final snapped = (clamped * 100).round() / 100.0;
-    if ((snapped - state.currentZoom).abs() < 0.005) return;
-
-    final nextStatus =
-        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
-
-    emit(
-      state.copyWith(
-        status: nextStatus,
-        currentZoom: snapped,
-        clearError: true,
-      ),
-    );
-
-    if (_cameraService.isInitialized) {
-      await _cameraService.setZoomLevel(snapped);
+      await _cameraService.setZoomLevel(event.lens.zoomLevel);
     }
   }
 
@@ -614,18 +571,9 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       await _cameraService.resetAutoExposure();
       final caps = await _cameraService.getManualCapabilities();
       if (isClosed) return;
-      final minZoom = _cameraService.minZoomLevel;
-      final maxZoom = _cameraService.maxZoomLevel > minZoom
-          ? _cameraService.maxZoomLevel
-          : minZoom;
-      final clampedZoom =
-          state.selectedLens.zoomLevel.clamp(minZoom, maxZoom).toDouble();
       emit(
         state.copyWith(
           status: CameraStatus.ready,
-          currentZoom: clampedZoom,
-          minZoomLevel: minZoom,
-          maxZoomLevel: maxZoom,
           exposureOffset: 0.0,
           minExposureOffset: _cameraService.minExposureOffset,
           maxExposureOffset: _cameraService.maxExposureOffset,
@@ -969,7 +917,6 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         lens: state.selectedLens,
         film: state.selectedFilm,
         capturedAt: capturedAt,
-        effectiveFocalLengthMm: state.effectiveFocalLengthMm,
         exposureBias: state.isManualExposure ? 0.0 : state.exposureOffset,
         manualIso: state.isManualExposure ? state.manualIso.round() : null,
         manualShutterSec:
@@ -1151,6 +1098,91 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     Emitter<CameraState> emit,
   ) {
     emit(state.copyWith(clearLastCapturedPhoto: true));
+  }
+
+  Future<void> _onViewfinderFocusLocked(
+    ViewfinderFocusLocked event,
+    Emitter<CameraState> emit,
+  ) async {
+    if (!_cameraService.isInitialized) return;
+    final requestId = ++_focusRequestId;
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+    final wasManualFocus = state.isManualFocus;
+    final wasManualExposure = state.isManualExposure;
+
+    if (wasManualFocus) {
+      await _cameraService.resetAutoFocus();
+    }
+    if (wasManualExposure) {
+      await _cameraService.resetAutoExposure();
+    }
+    if (isClosed || requestId != _focusRequestId) return;
+
+    await _cameraService.setFocusAndExposurePoint(
+      event.normalizedPoint,
+      focusLocked: false,
+      exposureLocked: false,
+    );
+    // Allow AF/AE hardware a brief moment to settle before locking the point.
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (isClosed || requestId != _focusRequestId) return;
+
+    await _cameraService.setFocusLocked(true);
+    await _cameraService.setExposureLocked(true);
+    if (isClosed || requestId != _focusRequestId) return;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isAfLocked: true,
+        isAeLocked: true,
+        isManualFocus: false,
+        isManualExposure: false,
+        clearError: true,
+      ),
+    );
+  }
+
+  Future<void> _onViewfinderFocusUnlocked(
+    ViewfinderFocusUnlocked event,
+    Emitter<CameraState> emit,
+  ) async {
+    _focusRequestId++;
+    final nextStatus =
+        state.status == CameraStatus.saved ? CameraStatus.ready : state.status;
+    final wasManualFocus = state.isManualFocus;
+    final wasManualExposure = state.isManualExposure;
+
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        isAfLocked: false,
+        isAeLocked: false,
+        isManualFocus: false,
+        isManualExposure: false,
+        exposureOffset: 0.0,
+        clearError: true,
+      ),
+    );
+
+    if (!_cameraService.isInitialized) return;
+    if (wasManualFocus) {
+      await _cameraService.resetAutoFocus();
+    }
+    if (wasManualExposure) {
+      await _cameraService.resetAutoExposure();
+    }
+    await _cameraService.setFocusLocked(false);
+    await _cameraService.setExposureLocked(false);
+    await _cameraService.setExposureOffset(0.0);
+    if (event.refocusPoint != null) {
+      await _cameraService.setFocusAndExposurePoint(
+        event.refocusPoint!,
+        focusLocked: false,
+        exposureLocked: false,
+      );
+    }
   }
 
   Future<void> _onGalleryOpened(

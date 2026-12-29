@@ -23,6 +23,8 @@ class ViewfinderOverlay extends StatefulWidget {
     this.savedBannerText,
     this.onSavedBannerTap,
     this.exposureOffset = 0.0,
+    this.minExposureOffset = -2.0,
+    this.maxExposureOffset = 2.0,
     this.isAeLocked = false,
     this.isAfLocked = false,
     this.isManualExposure = false,
@@ -30,8 +32,9 @@ class ViewfinderOverlay extends StatefulWidget {
     this.manualShutterSec = 1.0 / 125.0,
     this.isManualFocus = false,
     this.manualFocusPosition = 0.5,
-    this.isZoomDialOpen = false,
     this.onFocusTap,
+    this.onFocusLockLongPress,
+    this.onExposureChanged,
     this.onRetryInit,
     this.recordingStartedAt,
     this.videoFormatLabel,
@@ -44,6 +47,8 @@ class ViewfinderOverlay extends StatefulWidget {
   final String? savedBannerText;
   final VoidCallback? onSavedBannerTap;
   final double exposureOffset;
+  final double minExposureOffset;
+  final double maxExposureOffset;
   final bool isAeLocked;
   final bool isAfLocked;
   final bool isManualExposure;
@@ -51,8 +56,9 @@ class ViewfinderOverlay extends StatefulWidget {
   final double manualShutterSec;
   final bool isManualFocus;
   final double manualFocusPosition;
-  final bool isZoomDialOpen;
   final ValueChanged<Offset>? onFocusTap;
+  final ValueChanged<Offset>? onFocusLockLongPress;
+  final ValueChanged<double>? onExposureChanged;
   final VoidCallback? onRetryInit;
   final DateTime? recordingStartedAt;
   final String? videoFormatLabel;
@@ -65,9 +71,14 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
   bool _shutterCurtainClosed = false;
   bool _recDotVisible = true;
   int _grainFrame = 0;
-  Offset? _focusUiPoint;
+  Offset? _focusNormalized;
+  bool _isPointLocked = false;
+  bool _isAdjustingEv = false;
+  double _localExposureOffset = 0.0;
+  double? _pendingEv;
   Timer? _curtainTimer;
   Timer? _focusTimer;
+  Timer? _evThrottleTimer;
   Timer? _recTimer;
   Timer? _grainTimer;
   Timer? _osdClockTimer;
@@ -75,6 +86,8 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
   @override
   void initState() {
     super.initState();
+    _localExposureOffset = widget.exposureOffset;
+    _isPointLocked = widget.isAeLocked && widget.isAfLocked;
     _syncRecTimer();
     _syncOsdClockTimer();
   }
@@ -98,12 +111,24 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         oldWidget.filter.usePanasonicOsd != widget.filter.usePanasonicOsd) {
       _syncOsdClockTimer();
     }
+    if (!_isAdjustingEv &&
+        (oldWidget.exposureOffset - widget.exposureOffset).abs() >= 0.01) {
+      _localExposureOffset = widget.exposureOffset;
+    }
+    if ((oldWidget.isAeLocked || oldWidget.isAfLocked) &&
+        !widget.isAeLocked &&
+        !widget.isAfLocked &&
+        _isPointLocked) {
+      _isPointLocked = false;
+      _scheduleFocusDismiss();
+    }
   }
 
   @override
   void dispose() {
     _curtainTimer?.cancel();
     _focusTimer?.cancel();
+    _evThrottleTimer?.cancel();
     _recTimer?.cancel();
     _grainTimer?.cancel();
     _osdClockTimer?.cancel();
@@ -178,6 +203,16 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     });
   }
 
+  void _scheduleFocusDismiss() {
+    _focusTimer?.cancel();
+    if (_isPointLocked || _isAdjustingEv) return;
+    _focusTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (mounted && !_isPointLocked && !_isAdjustingEv) {
+        setState(() => _focusNormalized = null);
+      }
+    });
+  }
+
   void _handleTapFocus(TapUpDetails details, BoxConstraints constraints) {
     final width = constraints.maxWidth;
     final height = constraints.maxHeight;
@@ -188,17 +223,99 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
       (local.dx / width).clamp(0.0, 1.0),
       (local.dy / height).clamp(0.0, 1.0),
     );
+    final wasLocked = _isPointLocked || widget.isAeLocked || widget.isAfLocked;
 
     HapticFeedback.lightImpact();
     widget.onFocusTap?.call(normalized);
 
-    _focusTimer?.cancel();
-    setState(() => _focusUiPoint = local);
-    _focusTimer = Timer(const Duration(milliseconds: 950), () {
-      if (mounted) {
-        setState(() => _focusUiPoint = null);
+    setState(() {
+      _isPointLocked = false;
+      _focusNormalized = normalized;
+      if (wasLocked) {
+        _localExposureOffset = 0.0;
+      } else {
+        _localExposureOffset = widget.exposureOffset;
       }
     });
+    _scheduleFocusDismiss();
+  }
+
+  void _handleLongPressLock(
+    LongPressStartDetails details,
+    BoxConstraints constraints,
+  ) {
+    final width = constraints.maxWidth;
+    final height = constraints.maxHeight;
+    if (width <= 0 || height <= 0) return;
+
+    final local = details.localPosition;
+    final normalized = Offset(
+      (local.dx / width).clamp(0.0, 1.0),
+      (local.dy / height).clamp(0.0, 1.0),
+    );
+
+    HapticFeedback.mediumImpact();
+    widget.onFocusLockLongPress?.call(normalized);
+
+    _focusTimer?.cancel();
+    setState(() {
+      _isPointLocked = true;
+      _focusNormalized = normalized;
+      _localExposureOffset = widget.exposureOffset;
+    });
+  }
+
+  void _queueExposureUpdate(double ev) {
+    _pendingEv = ev;
+    if (_evThrottleTimer?.isActive ?? false) return;
+    widget.onExposureChanged?.call(ev);
+    _pendingEv = null;
+    _evThrottleTimer = Timer(const Duration(milliseconds: 30), () {
+      final queued = _pendingEv;
+      if (queued != null && mounted) {
+        _pendingEv = null;
+        widget.onExposureChanged?.call(queued);
+      }
+    });
+  }
+
+  void _handleVerticalEvStart(DragStartDetails details) {
+    if (_focusNormalized == null || widget.isManualExposure) return;
+    _focusTimer?.cancel();
+    setState(() => _isAdjustingEv = true);
+  }
+
+  void _handleVerticalEvUpdate(DragUpdateDetails details) {
+    if (_focusNormalized == null || widget.isManualExposure) return;
+    final safeMin = widget.minExposureOffset < widget.maxExposureOffset
+        ? widget.minExposureOffset
+        : -2.0;
+    final safeMax = widget.maxExposureOffset > safeMin
+        ? widget.maxExposureOffset
+        : 2.0;
+    final span = safeMax - safeMin;
+    // Dragging up (negative dy) increases brightness (+EV).
+    final deltaEv = (-details.delta.dy / 140.0) * span;
+    final nextEv = (_localExposureOffset + deltaEv).clamp(safeMin, safeMax);
+    final snapped = (nextEv * 10).round() / 10.0;
+    final crossedZero =
+        (_localExposureOffset < 0 && snapped >= 0) ||
+            (_localExposureOffset > 0 && snapped <= 0);
+    if (crossedZero) {
+      HapticFeedback.selectionClick();
+    }
+    setState(() => _localExposureOffset = nextEv);
+    _queueExposureUpdate(snapped);
+  }
+
+  void _handleVerticalEvEnd() {
+    if (!_isAdjustingEv) return;
+    _evThrottleTimer?.cancel();
+    _pendingEv = null;
+    final finalEv = (_localExposureOffset * 10).round() / 10.0;
+    widget.onExposureChanged?.call(finalEv);
+    setState(() => _isAdjustingEv = false);
+    _scheduleFocusDismiss();
   }
 
   @override
@@ -206,14 +323,43 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     final filter = widget.filter;
     final shadowTint = Color(filter.shadowTintValue);
     final highlightTint = Color(filter.highlightTintValue);
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final activeAspectRatio = isLandscape
+        ? (1.0 / filter.portraitAspectRatio)
+        : filter.portraitAspectRatio;
 
     Widget viewport = AspectRatio(
-      aspectRatio: filter.portraitAspectRatio,
+      aspectRatio: activeAspectRatio,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final focusPx = _focusNormalized != null
+              ? Offset(
+                  _focusNormalized!.dx * constraints.maxWidth,
+                  _focusNormalized!.dy * constraints.maxHeight,
+                )
+              : null;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) => _handleTapFocus(details, constraints),
+            onLongPressStart: (details) =>
+                _handleLongPressLock(details, constraints),
+            onVerticalDragStart:
+                focusPx != null && !widget.isManualExposure
+                    ? _handleVerticalEvStart
+                    : null,
+            onVerticalDragUpdate:
+                focusPx != null && !widget.isManualExposure
+                    ? _handleVerticalEvUpdate
+                    : null,
+            onVerticalDragEnd:
+                focusPx != null && !widget.isManualExposure
+                    ? (_) => _handleVerticalEvEnd()
+                    : null,
+            onVerticalDragCancel:
+                focusPx != null && !widget.isManualExposure
+                    ? _handleVerticalEvEnd
+                    : null,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(
                 filter.hasPolaroidFrame
@@ -466,43 +612,12 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       !filter.usePanasonicOsd)
                     _buildRecordingHud(),
 
-                  // 11. Retro Tap-to-Focus AF Bracket
-                  if (_focusUiPoint != null)
-                    Positioned(
-                      left: _focusUiPoint!.dx - 26,
-                      top: _focusUiPoint!.dy - 26,
-                      child: IgnorePointer(
-                        child: TweenAnimationBuilder<double>(
-                          key: ValueKey(_focusUiPoint),
-                          tween: Tween(begin: 1.35, end: 1.0),
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, scale, child) {
-                            return Transform.scale(scale: scale, child: child);
-                          },
-                          child: Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              border: Border.all(
-                                color: const Color(0xFFB5E48C),
-                                width: 1.4,
-                              ),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                            alignment: Alignment.center,
-                            child: Container(
-                              width: 4,
-                              height: 4,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFB5E48C),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  // 11. Tap/Long-Press Focus Bracket + Vertical Exposure (EV) Bar
+                  if (focusPx != null) ...[
+                    _buildFocusReticle(focusPx, constraints),
+                    if (!widget.isManualExposure)
+                      _buildVerticalEvBar(focusPx, constraints),
+                  ],
 
                   // 12. Mechanical SLR Shutter Curtain Blackout Blink
                   AnimatedOpacity(
@@ -629,9 +744,35 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                                       ),
                                     ),
                                   )
-                                : const SizedBox.shrink(
-                                    key: ValueKey('status_pill_empty'),
-                                  ),
+                                : (_isPointLocked &&
+                                        widget.status != CameraStatus.recording)
+                                    ? Container(
+                                        key: const ValueKey(
+                                          'status_pill_ae_af_lock',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xE6E09F3E),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: const Text(
+                                          'AE/AF LOCK',
+                                          style: TextStyle(
+                                            fontFamily: 'Courier',
+                                            color: Color(0xFF141311),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 0.8,
+                                          ),
+                                        ),
+                                      )
+                                    : const SizedBox.shrink(
+                                        key: ValueKey('status_pill_empty'),
+                                      ),
                       ),
                     ),
                   ),
@@ -643,12 +784,10 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
                       widget.exposureOffset.abs() >= 0.05)
                     Positioned(
                       left: filter.super8FilmEffects ? 34 : 10,
-                      bottom: widget.isZoomDialOpen
-                          ? 102
-                          : (((filter.useSonyOsd || filter.usePanasonicOsd) &&
-                                  filter.showDateStamp)
-                              ? 50
-                              : 10),
+                      bottom: ((filter.useSonyOsd || filter.usePanasonicOsd) &&
+                              filter.showDateStamp)
+                          ? 50
+                          : 10,
                       child: IgnorePointer(
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -722,6 +861,162 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         child: viewport,
+      ),
+    );
+  }
+
+  Widget _buildFocusReticle(Offset focusPx, BoxConstraints constraints) {
+    final accent = _isPointLocked
+        ? const Color(0xFFE09F3E)
+        : const Color(0xFFB5E48C);
+    const size = 56.0;
+    final left = (focusPx.dx - size / 2)
+        .clamp(4.0, math.max(4.0, constraints.maxWidth - size - 4.0))
+        .toDouble();
+    final top = (focusPx.dy - size / 2)
+        .clamp(4.0, math.max(4.0, constraints.maxHeight - size - 4.0))
+        .toDouble();
+
+    return Positioned(
+      left: left,
+      top: top,
+      child: IgnorePointer(
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey<String>(
+            '${_focusNormalized!.dx.toStringAsFixed(3)}_${_focusNormalized!.dy.toStringAsFixed(3)}_$_isPointLocked',
+          ),
+          tween: Tween(begin: 1.28, end: 1.0),
+          duration: const Duration(milliseconds: 170),
+          curve: Curves.easeOutCubic,
+          builder: (context, scale, child) {
+            return Transform.scale(scale: scale, child: child);
+          },
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: accent,
+                width: _isPointLocked ? 1.8 : 1.4,
+              ),
+              borderRadius: BorderRadius.circular(3),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x55000000),
+                  blurRadius: 3,
+                ),
+              ],
+            ),
+            alignment: Alignment.center,
+            child: Container(
+              width: _isPointLocked ? 5 : 4,
+              height: _isPointLocked ? 5 : 4,
+              decoration: BoxDecoration(
+                color: accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVerticalEvBar(Offset focusPx, BoxConstraints constraints) {
+    final safeMin = widget.minExposureOffset < widget.maxExposureOffset
+        ? widget.minExposureOffset
+        : -2.0;
+    final safeMax = widget.maxExposureOffset > safeMin
+        ? widget.maxExposureOffset
+        : 2.0;
+    final clampedEv = _localExposureOffset.clamp(safeMin, safeMax);
+    final norm = ((clampedEv - safeMin) / (safeMax - safeMin)).clamp(0.0, 1.0);
+    const barHeight = 96.0;
+    const barWidth = 26.0;
+    final showOnLeft = focusPx.dx > constraints.maxWidth - 78.0;
+    final left = (showOnLeft ? focusPx.dx - 62.0 : focusPx.dx + 36.0)
+        .clamp(6.0, math.max(6.0, constraints.maxWidth - barWidth - 6.0))
+        .toDouble();
+    final top = (focusPx.dy - barHeight / 2)
+        .clamp(12.0, math.max(12.0, constraints.maxHeight - barHeight - 12.0))
+        .toDouble();
+    final sunTop = (1.0 - norm) * (barHeight - 20.0);
+    final accent = _isPointLocked || _isAdjustingEv
+        ? const Color(0xFFE09F3E)
+        : const Color(0xFFB5E48C);
+    final evSign = clampedEv >= 0.05 ? '+' : '';
+    final evDisplay =
+        clampedEv.abs() < 0.05 ? '0.0' : clampedEv.toStringAsFixed(1);
+
+    return Positioned(
+      left: left,
+      top: top,
+      child: IgnorePointer(
+        child: SizedBox(
+          width: barWidth,
+          height: barHeight,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              // Subtle vertical exposure track line with dark shadow backing
+              Container(
+                width: 2.4,
+                height: barHeight - 12,
+                decoration: BoxDecoration(
+                  color: const Color(0x66000000),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Container(
+                width: 1.4,
+                height: barHeight - 14,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: _isAdjustingEv ? 0.95 : 0.7),
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+              Positioned(
+                top: sunTop,
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: const BoxDecoration(
+                    color: Color(0x99141311),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.wb_sunny_rounded,
+                    size: 16,
+                    color: accent,
+                  ),
+                ),
+              ),
+              if (_isAdjustingEv)
+                Positioned(
+                  bottom: -16,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC141311),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      '$evSign$evDisplay',
+                      style: const TextStyle(
+                        fontFamily: 'Courier',
+                        color: Color(0xFFE09F3E),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -847,12 +1142,16 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
     final activeController = widget.controller;
     if (activeController != null && activeController.value.isInitialized) {
       final previewSize = activeController.value.previewSize;
-      final previewW = (previewSize != null && previewSize.height > 0)
-          ? previewSize.height
-          : 1080.0;
-      final previewH = (previewSize != null && previewSize.width > 0)
+      final isLandscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
+      final rawW = (previewSize != null && previewSize.width > 0)
           ? previewSize.width
           : 1920.0;
+      final rawH = (previewSize != null && previewSize.height > 0)
+          ? previewSize.height
+          : 1080.0;
+      final previewW = isLandscape ? rawW : rawH;
+      final previewH = isLandscape ? rawH : rawW;
 
       return FittedBox(
         fit: BoxFit.cover,
@@ -1090,23 +1389,19 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
               Flexible(
                 child: Align(
                   alignment: Alignment.bottomLeft,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 120),
-                    opacity: widget.isZoomDialOpen ? 0.0 : 1.0,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.bottomLeft,
-                      child: Text(
-                        '$monthStr $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
-                        style: const TextStyle(
-                          fontFamily: 'Courier',
-                          color: Color(0xFFF3F6EF),
-                          fontSize: 12.5,
-                          height: 1.2,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.0,
-                          shadows: pixelShadow,
-                        ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.bottomLeft,
+                    child: Text(
+                      '$monthStr $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
+                      style: const TextStyle(
+                        fontFamily: 'Courier',
+                        color: Color(0xFFF3F6EF),
+                        fontSize: 12.5,
+                        height: 1.2,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                        shadows: pixelShadow,
                       ),
                     ),
                   ),
@@ -1218,23 +1513,19 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
               Flexible(
                 child: Align(
                   alignment: Alignment.bottomLeft,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 120),
-                    opacity: widget.isZoomDialOpen ? 0.0 : 1.0,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.bottomLeft,
-                      child: Text(
-                        '$monthStr. $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
-                        style: const TextStyle(
-                          fontFamily: 'Courier',
-                          color: Color(0xFFFFF3B0),
-                          fontSize: 13,
-                          height: 1.2,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.1,
-                          shadows: outlineShadows,
-                        ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.bottomLeft,
+                    child: Text(
+                      '$monthStr. $dayStr ${now.year}\n${hour12.toString().padLeft(2, '0')}:$minStr $amPm',
+                      style: const TextStyle(
+                        fontFamily: 'Courier',
+                        color: Color(0xFFFFF3B0),
+                        fontSize: 13,
+                        height: 1.2,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.1,
+                        shadows: outlineShadows,
                       ),
                     ),
                   ),
@@ -1257,10 +1548,7 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
       right: 14,
       bottom: 12,
       child: IgnorePointer(
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 120),
-          opacity: widget.isZoomDialOpen ? 0.0 : 1.0,
-          child: Text(
+        child: Text(
           "'$yy $mm $dd",
           style: TextStyle(
             fontFamily: 'Courier',
@@ -1275,7 +1563,6 @@ class _ViewfinderOverlayState extends State<ViewfinderOverlay> {
               ),
             ],
           ),
-        ),
         ),
       ),
     );

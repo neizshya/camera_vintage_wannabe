@@ -19,7 +19,6 @@ class GearSelectorBar extends StatefulWidget {
     required this.onCameraSelected,
     required this.onLensSelected,
     required this.onFilmSelected,
-    this.onTabChanged,
     this.isVideoMode = false,
     this.isRecording = false,
   });
@@ -32,7 +31,6 @@ class GearSelectorBar extends StatefulWidget {
   final ValueChanged<VintageCamera> onCameraSelected;
   final ValueChanged<CameraLens> onLensSelected;
   final ValueChanged<FilmStock> onFilmSelected;
-  final ValueChanged<GearTab>? onTabChanged;
   final bool isVideoMode;
   final bool isRecording;
 
@@ -115,7 +113,6 @@ class _GearSelectorBarState extends State<GearSelectorBar> {
           behavior: HitTestBehavior.opaque,
           onTap: () {
             setState(() => _activeTab = tab);
-            widget.onTabChanged?.call(tab);
           },
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
