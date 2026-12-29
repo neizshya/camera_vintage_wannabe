@@ -83,6 +83,7 @@ class ImageProcessor {
             'roughFilmMaskBorder': filter.roughFilmMaskBorder,
             'hasPolaroidFrame': filter.hasPolaroidFrame,
             'apertureFNumber': filter.apertureFNumber,
+            'focalLengthMm': filter.focalLengthMm,
             'bokehStyle': filter.bokehStyle,
             'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
           },
@@ -109,6 +110,7 @@ class ImageProcessor {
           'outputRawPath': rawInPath,
           'maxLongEdge': _maxLongEdge,
           'apertureFNumber': filter.apertureFNumber,
+          'focalLengthMm': filter.focalLengthMm,
           'bokehStyle': filter.bokehStyle,
         },
       );

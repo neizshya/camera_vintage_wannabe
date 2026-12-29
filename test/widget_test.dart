@@ -220,4 +220,40 @@ void main() {
     expect(find.byKey(const ValueKey('pro_control_bar')), findsNothing);
     expect(find.text('AE/AF LOCK'), findsNothing);
   });
+
+  testWidgets('INFO guide sheet recommends setups and applies Contax G2 21mm for wide landscapes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      VintageCameraApp(
+        cameraService: cameraService,
+        imageProcessor: imageProcessor,
+        galleryService: galleryService,
+        metadataService: metadataService,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open INFO guide sheet.
+    await tester.tap(find.byKey(const ValueKey('camera_guide_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Panduan Kamera & Lensa'), findsOneWidget);
+    expect(find.text('Pemandangan Luas & Arsitektur'), findsOneWidget);
+
+    // Apply the wide landscape recommendation (Contax G2 + 21mm Biogon + G2 Zeiss T*).
+    await tester.tap(find.text('PAKAI').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Contax G2 • 21mm • G2 Zeiss T*'), findsOneWidget);
+
+    // Reopen guide sheet and verify Active camera tab shows lens list & bokeh note.
+    await tester.tap(find.byKey(const ValueKey('camera_guide_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('guide_tab_active')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LENSA TERSEDIA'), findsOneWidget);
+    expect(find.text('21mm Biogon'), findsOneWidget);
+  });
 }

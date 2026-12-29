@@ -161,6 +161,7 @@ class MainActivity : FlutterActivity() {
                 val outputRawPath = args?.get("outputRawPath") as? String
                 val maxLongEdge = (args?.get("maxLongEdge") as? Number)?.toInt() ?: 2048
                 val apertureFNumber = (args?.get("apertureFNumber") as? Number)?.toDouble() ?: 2.8
+                val focalLengthMm = (args?.get("focalLengthMm") as? Number)?.toDouble() ?: 35.0
                 val bokehStyle = (args?.get("bokehStyle") as? String) ?: "smooth"
                 if (sourcePath.isNullOrEmpty() || outputRawPath.isNullOrEmpty()) {
                     result.error("INVALID_ARGS", "Missing decode paths", null)
@@ -173,6 +174,7 @@ class MainActivity : FlutterActivity() {
                             outputRawPath,
                             maxLongEdge,
                             apertureFNumber,
+                            focalLengthMm,
                             bokehStyle
                         )
                         mainHandler.post { result.success(dims) }
@@ -635,6 +637,7 @@ class MainActivity : FlutterActivity() {
         outputRawPath: String,
         maxLongEdge: Int,
         apertureFNumber: Double = 2.8,
+        focalLengthMm: Double = 35.0,
         bokehStyle: String = "smooth"
     ): Map<String, Int> {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -721,27 +724,30 @@ class MainActivity : FlutterActivity() {
         val buffer = ByteBuffer.allocate(width * height * 4)
         bitmap.copyPixelsToBuffer(buffer)
         val rgba = buffer.array()
-        applyApertureBokehIfNeeded(bitmap, rgba, width, height, apertureFNumber, bokehStyle)
+        applyApertureBokehIfNeeded(bitmap, rgba, width, height, apertureFNumber, focalLengthMm, bokehStyle)
         bitmap.recycle()
 
         File(outputRawPath).writeBytes(rgba)
         return mapOf("width" to width, "height" to height)
     }
 
-    /// Aperture-driven Depth-of-Field / Bokeh simulation matching iOS:
+    /// Aperture + Focal Length Depth-of-Field / Bokeh simulation matching iOS:
     /// Uses Google ML Kit Subject Segmentation on a 512px proxy so people & objects
-    /// stay sharp while backgrounds blur proportionally to (1.4 / f)^1.35.
-    /// Holga (f/8), QuickSnap (f/10), and Polaroid (f/11) preserve authentic deep focus.
+    /// stay sharp while backgrounds blur proportionally to entrance pupil (f / N)
+    /// normalized to 50mm f/1.4. Holga (f/8), QuickSnap (f/10), and Polaroid (f/11) keep deep focus.
     private fun applyApertureBokehIfNeeded(
         fullBitmap: Bitmap,
         fullRgba: ByteArray,
         width: Int,
         height: Int,
         apertureFNumber: Double,
+        focalLengthMm: Double,
         bokehStyle: String
     ) {
         if (apertureFNumber >= 7.5) return
-        val bokehStrength = (1.4 / max(1.0, apertureFNumber)).pow(1.35).coerceIn(0.0, 1.0)
+        val entrancePupilMm = max(1.0, focalLengthMm) / max(1.0, apertureFNumber)
+        val refPupilMm = 50.0 / 1.4
+        val bokehStrength = (entrancePupilMm / refPupilMm).pow(0.85).coerceIn(0.0, 1.35)
         if (bokehStrength < 0.08) return
 
         val proxyMax = 512
@@ -790,7 +796,7 @@ class MainActivity : FlutterActivity() {
         smallBitmap.recycle()
 
         val scaleRef = max(1.0, min(width, height).toDouble() / 1920.0)
-        val radius = (bokehStrength * 20.0 * scaleRef * 0.25).roundToInt().coerceIn(2, 18)
+        val radius = (bokehStrength * 18.0 * scaleRef * 0.25).roundToInt().coerceIn(1, 20)
         val passes = if (bokehStyle == "heptagonal") 2 else 3
         val boostHighlights = bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"
         blurArgbInPlace(smallPixels, bw, bh, radius, passes, boostHighlights)
@@ -824,8 +830,10 @@ class MainActivity : FlutterActivity() {
 
                 val top = maskFloats[mRow0 + x0] + (maskFloats[mRow0 + x1] - maskFloats[mRow0 + x0]) * tx
                 val bot = maskFloats[mRow1 + x0] + (maskFloats[mRow1 + x1] - maskFloats[mRow1 + x0]) * tx
-                val fgAlpha = (top + (bot - top) * ty).coerceIn(0f, 1f)
-                if (fgAlpha >= 0.99f) continue
+                val rawFg = (top + (bot - top) * ty).coerceIn(0f, 1f)
+                if (rawFg >= 0.99f) continue
+                // Smoothstep falloff avoids cutout edges for stronger telephoto bokeh.
+                val fgAlpha = rawFg * rawFg * (3f - 2f * rawFg)
 
                 val idx = rowOffset + x * 4
                 val invFg = 1f - fgAlpha

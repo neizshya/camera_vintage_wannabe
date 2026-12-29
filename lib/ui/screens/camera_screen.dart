@@ -10,8 +10,10 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../bloc/camera_bloc.dart';
 import '../../bloc/camera_event.dart';
 import '../../bloc/camera_state.dart';
+import '../../data/camera_guide_data.dart';
 import '../../models/video_settings.dart';
 import '../theme/camera_theme.dart';
+import '../widgets/camera_guide_sheet.dart';
 import '../widgets/gear_selector_bar.dart';
 import '../widgets/pro_control_bar.dart';
 import '../widgets/viewfinder_overlay.dart';
@@ -364,6 +366,30 @@ class _CameraScreenState extends State<CameraScreen>
                   ),
                 ),
               ),
+              const SizedBox(height: 6),
+              GestureDetector(
+                onTap: () => _showGuideSheet(context, bloc),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF181F19),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFF3E3A34)),
+                  ),
+                  child: const Text(
+                    'INFO',
+                    style: TextStyle(
+                      fontFamily: 'Courier',
+                      color: CameraThemeTokens.lcdPrimary,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
           _buildMainShutterOrRecButton(context, state),
@@ -384,6 +410,55 @@ class _CameraScreenState extends State<CameraScreen>
                   },
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _applyGuideRecommendation(
+    CameraBloc bloc,
+    SceneGuideRecommendation rec,
+  ) async {
+    if (bloc.state.isRecording) return;
+    HapticFeedback.selectionClick();
+    if (bloc.state.selectedCamera.id != rec.camera.id) {
+      bloc.add(VintageCameraSelected(rec.camera));
+      try {
+        await bloc.stream
+            .firstWhere((s) => s.selectedCamera.id == rec.camera.id)
+            .timeout(const Duration(milliseconds: 500));
+      } on TimeoutException {
+        return;
+      }
+    }
+    if (bloc.isClosed) return;
+    bloc.add(LensSelected(rec.lens));
+    bloc.add(FilmSelected(rec.film));
+  }
+
+  void _showGuideSheet(BuildContext context, CameraBloc bloc) {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF191815),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (_) => BlocProvider.value(
+        value: bloc,
+        child: BlocBuilder<CameraBloc, CameraState>(
+          builder: (_, sheetState) => CameraGuideSheet(
+            selectedCamera: sheetState.selectedCamera,
+            selectedLens: sheetState.selectedLens,
+            isVideoMode: sheetState.isVideoMode,
+            isRecording: sheetState.isRecording,
+            onApplyRecommendation: (rec) => _applyGuideRecommendation(bloc, rec),
+            onSelectLens: (lens) {
+              HapticFeedback.selectionClick();
+              bloc.add(LensSelected(lens));
+            },
+          ),
+        ),
       ),
     );
   }
@@ -873,7 +948,7 @@ class _CameraScreenState extends State<CameraScreen>
           const SizedBox(width: 8),
           // Resolution (1080p / 4K) & FPS (24 / 30 / 60) controls in Video mode
           if (state.isVideoMode)
-            Flexible(
+            Expanded(
               child: Align(
                 alignment: Alignment.centerRight,
                 child: FittedBox(
@@ -978,7 +1053,57 @@ class _CameraScreenState extends State<CameraScreen>
                 ),
               ),
             ),
+          if (!state.isVideoMode) const Spacer(),
+          const SizedBox(width: 6),
+          _buildGuideButton(context, bloc),
         ],
+      ),
+    );
+  }
+
+  Widget _buildGuideButton(BuildContext context, CameraBloc bloc) {
+    return Semantics(
+      button: true,
+      label: 'Info penggunaan kamera dan lensa',
+      child: GestureDetector(
+        key: const ValueKey('camera_guide_button'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _showGuideSheet(context, bloc),
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: CameraThemeTokens.lcdBg,
+                borderRadius: BorderRadius.circular(CameraThemeTokens.rControl),
+                border: Border.all(color: const Color(0xFF3E3A34)),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    size: 13,
+                    color: CameraThemeTokens.lcdPrimary,
+                  ),
+                  SizedBox(width: 4),
+                  Text(
+                    'INFO',
+                    style: TextStyle(
+                      fontFamily: 'Courier',
+                      color: CameraThemeTokens.lcdPrimary,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -51,6 +51,7 @@ class FilterConfig extends Equatable {
     required this.showDateStamp,
     this.dateStampColorValue = 0xFFFF5A1F,
     this.apertureFNumber = 2.8,
+    this.focalLengthMm = 35.0,
     this.bokehStyle = 'smooth',
   });
 
@@ -125,6 +126,7 @@ class FilterConfig extends Equatable {
       showDateStamp: showDateStamp,
       dateStampColorValue: camera.dateStampColorValue,
       apertureFNumber: lens.aperture.clamp(1.0, 22.0).toDouble(),
+      focalLengthMm: lens.focalLengthMm.clamp(8.0, 500.0).toDouble(),
       bokehStyle: switch (camera.id) {
         'nikon_fm2n' => 'heptagonal',
         'contax_g2' || 'contax_t2' => 'zeiss_disc',
@@ -176,6 +178,7 @@ class FilterConfig extends Equatable {
   final bool showDateStamp;
   final int dateStampColorValue;
   final double apertureFNumber;
+  final double focalLengthMm;
   final String bokehStyle;
 
   /// Composes two 4x5 Flutter color matrices (applies [b] first, then [a]).
@@ -248,6 +251,7 @@ class FilterConfig extends Equatable {
         showDateStamp,
         dateStampColorValue,
         apertureFNumber,
+        focalLengthMm,
         bokehStyle,
       ];
 }

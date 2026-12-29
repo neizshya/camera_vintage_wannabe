@@ -381,6 +381,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
         let roughFilmMaskBorder = (args["roughFilmMaskBorder"] as? Bool) ?? false
         let hasPolaroidFrame = (args["hasPolaroidFrame"] as? Bool) ?? false
         let apertureFNumber = (args["apertureFNumber"] as? Double) ?? 2.8
+        let focalLengthMm = (args["focalLengthMm"] as? Double) ?? 35.0
         let bokehStyle = (args["bokehStyle"] as? String) ?? "smooth"
         let leakSeedMillis = (args["capturedAtMillis"] as? Int64) ?? Int64(Date().timeIntervalSince1970 * 1000)
 
@@ -455,18 +456,21 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
           return f.outputImage?.cropped(to: outRect) ?? bg
         }
 
-        // Optical Aperture Depth-of-Field / Bokeh simulation driven by lens.aperture (f/1.4 -> f/11).
-        // Holga (f/8), QuickSnap (f/10), and Polaroid (f/11) keep authentic deep/infinite focus.
+        // Optical Aperture + Focal Length Depth-of-Field / Bokeh simulation driven by entrance pupil (f / N).
+        // Normalized to 50mm f/1.4 (35.7mm) with a gentle perceptual curve so wide lenses stay restrained
+        // and telephoto lenses compress naturally. Holga (f/8), QuickSnap (f/10), and Polaroid (f/11) keep deep focus.
+        let entrancePupilMm = max(1.0, focalLengthMm) / max(1.0, apertureFNumber)
+        let refPupilMm = 50.0 / 1.4
         let bokehStrength = apertureFNumber >= 7.5
           ? 0.0
-          : min(1.0, max(0.0, pow(1.4 / max(1.0, apertureFNumber), 1.35)))
+          : min(1.35, max(0.0, pow(entrancePupilMm / refPupilMm, 0.85)))
         if bokehStrength >= 0.08,
            let subjectMask = self.generateForegroundMask(
              sourceURL: sourceURL,
              sourceExtent: srcExt,
              cropRect: cropRect,
              outRect: outRect,
-             featherRadius: max(2.5, 4.0 * Double(scaleRef))
+             featherRadius: max(2.0, (2.2 + bokehStrength * 2.0) * Double(scaleRef))
            ) {
           // Downscale background copy to 0.25x for fast, creamy Apple-Camera-speed bokeh even on 48MP.
           let downScale: CGFloat = 0.25
@@ -477,7 +481,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate {
             .clampedToExtent()
             .transformed(by: CGAffineTransform(scaleX: self.smallScaleX(smallW, outW), y: self.smallScaleX(smallH, outH)))
             .cropped(to: smallRect)
-          let smallRadius = max(1.5, bokehStrength * 20.0 * Double(scaleRef) * Double(downScale))
+          let smallRadius = max(1.1, bokehStrength * 18.0 * Double(scaleRef) * Double(downScale))
 
           var blurredSmall: CIImage?
           if bokehStyle == "heptagonal",
