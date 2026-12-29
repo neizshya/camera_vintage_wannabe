@@ -50,6 +50,8 @@ class FilterConfig extends Equatable {
     required this.hasPolaroidFrame,
     required this.showDateStamp,
     this.dateStampColorValue = 0xFFFF5A1F,
+    this.apertureFNumber = 2.8,
+    this.bokehStyle = 'smooth',
   });
 
   factory FilterConfig.fromGear({
@@ -122,6 +124,12 @@ class FilterConfig extends Equatable {
       hasPolaroidFrame: camera.hasPolaroidFrame,
       showDateStamp: showDateStamp,
       dateStampColorValue: camera.dateStampColorValue,
+      apertureFNumber: lens.aperture.clamp(1.0, 22.0).toDouble(),
+      bokehStyle: switch (camera.id) {
+        'nikon_fm2n' => 'heptagonal',
+        'contax_g2' || 'contax_t2' => 'zeiss_disc',
+        _ => 'smooth',
+      },
     );
   }
 
@@ -167,6 +175,8 @@ class FilterConfig extends Equatable {
   final bool hasPolaroidFrame;
   final bool showDateStamp;
   final int dateStampColorValue;
+  final double apertureFNumber;
+  final String bokehStyle;
 
   /// Composes two 4x5 Flutter color matrices (applies [b] first, then [a]).
   static List<double> multiplyColorMatrices(List<double> a, List<double> b) {
@@ -237,5 +247,7 @@ class FilterConfig extends Equatable {
         hasPolaroidFrame,
         showDateStamp,
         dateStampColorValue,
+        apertureFNumber,
+        bokehStyle,
       ];
 }

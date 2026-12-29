@@ -82,6 +82,8 @@ class ImageProcessor {
             'dateStampColorValue': filter.dateStampColorValue,
             'roughFilmMaskBorder': filter.roughFilmMaskBorder,
             'hasPolaroidFrame': filter.hasPolaroidFrame,
+            'apertureFNumber': filter.apertureFNumber,
+            'bokehStyle': filter.bokehStyle,
             'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
           },
         );
@@ -221,13 +223,15 @@ class ImageProcessor {
       current = _applyMjuSmearyOptics(current, filter.smearyCornerStrength);
     } else if (filter.centerWeightedSharpness) {
       current = _applyCenterWeightedOptics(current);
-    } else if (filter.softness >= 0.45) {
-      current = _applyMicroSoftness(current, filter.softness);
     } else if (filter.clarityBoost > 0.02) {
       current = _applyMicroClarity(current, filter.clarityBoost);
+    } else if (filter.softness >= 0.26) {
+      current = _applyMicroSoftness(current, filter.softness);
+    } else if (filter.softness >= 0.12) {
+      current = _applyMicroSoftness(current, filter.softness * 0.65);
     } else {
-      // Crisp 35mm glass detail preservation (Canon EOS 300 / Leica M6)
-      current = _applyMicroClarity(current, 0.16);
+      // Crisp 35mm glass detail preservation
+      current = _applyMicroClarity(current, 0.10);
     }
 
     // Whole-frame soft Orton / diffusion glow (e.g. Polaroid 600 116mm f/11 dreamy spread).
@@ -579,14 +583,14 @@ class ImageProcessor {
                 src[iB + 2]) *
             inv6;
 
-        if (distSq < 0.16) {
-          final centerW = 1.0 - (distSq * 6.25);
+        if (distSq < 0.09) {
+          final centerW = 1.0 - (distSq / 0.09);
           final sharp = 0.24 * centerW;
           dst[i] = _clampByte((cR + (cR - avgR) * sharp + 0.5).toInt());
           dst[i + 1] = _clampByte((cG + (cG - avgG) * sharp + 0.5).toInt());
           dst[i + 2] = _clampByte((cB + (cB - avgB) * sharp + 0.5).toInt());
         } else {
-          final edgeW = ((distSq - 0.16) / 1.84).clamp(0.0, 1.0);
+          final edgeW = ((distSq - 0.09) / 1.91).clamp(0.0, 1.0);
           final invLen = 1.0 / math.sqrt(distSq);
           final nx = dx * invLen;
           final ny = dy * invLen;
