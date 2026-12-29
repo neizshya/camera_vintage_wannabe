@@ -60,4 +60,5 @@ dependencies {
     implementation("androidx.media3:media3-common:1.4.1")
     implementation("androidx.camera:camera-core:1.6.2")
     implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
 }

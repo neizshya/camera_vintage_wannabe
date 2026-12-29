@@ -108,6 +108,8 @@ class ImageProcessor {
           'sourcePath': sourcePath,
           'outputRawPath': rawInPath,
           'maxLongEdge': _maxLongEdge,
+          'apertureFNumber': filter.apertureFNumber,
+          'bokehStyle': filter.bokehStyle,
         },
       );
 

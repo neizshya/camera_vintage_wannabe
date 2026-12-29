@@ -20,6 +20,14 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.util.Log
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import java.lang.ref.WeakReference
+import java.util.concurrent.TimeUnit
+import kotlin.math.pow
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -152,13 +160,21 @@ class MainActivity : FlutterActivity() {
                 val sourcePath = args?.get("sourcePath") as? String
                 val outputRawPath = args?.get("outputRawPath") as? String
                 val maxLongEdge = (args?.get("maxLongEdge") as? Number)?.toInt() ?: 2048
+                val apertureFNumber = (args?.get("apertureFNumber") as? Number)?.toDouble() ?: 2.8
+                val bokehStyle = (args?.get("bokehStyle") as? String) ?: "smooth"
                 if (sourcePath.isNullOrEmpty() || outputRawPath.isNullOrEmpty()) {
                     result.error("INVALID_ARGS", "Missing decode paths", null)
                     return
                 }
                 Thread {
                     try {
-                        val dims = decodePhotoToRgba(sourcePath, outputRawPath, maxLongEdge)
+                        val dims = decodePhotoToRgba(
+                            sourcePath,
+                            outputRawPath,
+                            maxLongEdge,
+                            apertureFNumber,
+                            bokehStyle
+                        )
                         mainHandler.post { result.success(dims) }
                     } catch (e: Exception) {
                         mainHandler.post {
@@ -364,7 +380,10 @@ class MainActivity : FlutterActivity() {
             @Suppress("UNCHECKED_CAST")
             val plugin = engine.plugins.get(
                 pluginClass as Class<out io.flutter.embedding.engine.plugins.FlutterPlugin>
-            ) ?: return null
+            ) ?: run {
+                Log.w("VintageCamera", "CameraAndroidCameraxPlugin not registered on engine")
+                return null
+            }
 
             val registrarField = pluginClass.getDeclaredField("proxyApiRegistrar")
             registrarField.isAccessible = true
@@ -373,17 +392,13 @@ class MainActivity : FlutterActivity() {
             val getImMethod = registrar.javaClass.getMethod("getInstanceManager")
             val instanceManager = getImMethod.invoke(registrar) ?: return null
 
-            val strongField = instanceManager.javaClass.getDeclaredField("strongInstances")
-            strongField.isAccessible = true
-            @Suppress("UNCHECKED_CAST")
-            val strongMap = strongField.get(instanceManager) as? Map<Long, Any> ?: return null
-
             var matched: Camera? = null
             var matchedId = Long.MIN_VALUE
             var latest: Camera? = null
             var latestId = Long.MIN_VALUE
 
-            for ((id, obj) in strongMap) {
+            fun inspectEntry(id: Long, rawObj: Any?) {
+                val obj = if (rawObj is WeakReference<*>) rawObj.get() else rawObj
                 if (obj is Camera) {
                     if (id > latestId) {
                         latestId = id
@@ -402,8 +417,27 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-            matched ?: latest
-        } catch (_: Exception) {
+
+            for (fieldName in listOf("strongInstances", "weakInstances")) {
+                try {
+                    val mapField = instanceManager.javaClass.getDeclaredField(fieldName)
+                    mapField.isAccessible = true
+                    val map = mapField.get(instanceManager) as? Map<*, *> ?: continue
+                    for ((k, v) in map) {
+                        val id = (k as? Long) ?: Long.MIN_VALUE
+                        inspectEntry(id, v)
+                    }
+                } catch (_: Exception) {
+                    // Continue scanning remaining instance map.
+                }
+            }
+            val found = matched ?: latest
+            if (found == null) {
+                Log.w("VintageCamera", "No active CameraX Camera found for id=$targetCameraId")
+            }
+            found
+        } catch (e: Exception) {
+            Log.w("VintageCamera", "findActiveCameraXCamera failed: ${e.message}", e)
             null
         }
     }
@@ -470,9 +504,22 @@ class MainActivity : FlutterActivity() {
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyCombinedManualOptions(cameraId: String): Boolean {
+    private fun applyCombinedManualOptions(
+        cameraId: String,
+        cancelOngoingAf: Boolean = false
+    ): Boolean {
         val camera = findActiveCameraXCamera(cameraId) ?: return false
         return try {
+            // Cancel ongoing CameraX focus/metering before locking manual focus distance
+            // so OEM HALs do not override CONTROL_AF_MODE_OFF.
+            if (cancelOngoingAf) {
+                try {
+                    camera.cameraControl.cancelFocusAndMetering()
+                } catch (_: Exception) {
+                    // Safe to proceed even if no metering action is active.
+                }
+            }
+
             val c2Control = Camera2CameraControl.from(camera.cameraControl)
             val builder = CaptureRequestOptions.Builder()
 
@@ -485,11 +532,27 @@ class MainActivity : FlutterActivity() {
                     CaptureRequest.LENS_FOCUS_DISTANCE,
                     manualFocusDiopters
                 )
+            } else {
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
             }
+
             if (manualAeActive) {
+                // CONTROL_MODE_AUTO + AE_LOCK=false + SENSOR_FRAME_DURATION are required by
+                // Samsung, Xiaomi, Oppo, and Pixel Camera2 HALs for reliable manual ISO/SS.
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_MODE,
+                    CaptureRequest.CONTROL_MODE_AUTO
+                )
                 builder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AE_MODE,
                     CaptureRequest.CONTROL_AE_MODE_OFF
+                )
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_LOCK,
+                    false
                 )
                 builder.setCaptureRequestOption(
                     CaptureRequest.SENSOR_SENSITIVITY,
@@ -499,15 +562,23 @@ class MainActivity : FlutterActivity() {
                     CaptureRequest.SENSOR_EXPOSURE_TIME,
                     manualExposureNs
                 )
+                builder.setCaptureRequestOption(
+                    CaptureRequest.SENSOR_FRAME_DURATION,
+                    max(manualExposureNs, 33_333_333L)
+                )
+            } else {
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.CONTROL_AE_MODE_ON
+                )
             }
 
-            if (!manualAfActive && !manualAeActive) {
-                c2Control.clearCaptureRequestOptions()
-            } else {
-                c2Control.setCaptureRequestOptions(builder.build())
-            }
+            // Use addCaptureRequestOptions instead of set/clear so plugin options
+            // (such as CONTROL_AE_LOCK) are preserved instead of wiped.
+            c2Control.addCaptureRequestOptions(builder.build())
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("VintageCamera", "applyCombinedManualOptions failed: ${e.message}", e)
             false
         }
     }
@@ -518,18 +589,19 @@ class MainActivity : FlutterActivity() {
         val minFocusDist = pair.second.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         if (minFocusDist <= 0f) return false
 
+        val wasActive = manualAfActive
         val clampedPos = position.coerceIn(0.0, 1.0).toFloat()
         // Android diopters: 0.0f = infinity, minFocusDist = closest macro (inverted vs iOS).
         manualAfActive = true
         manualFocusDiopters = (1.0f - clampedPos) * minFocusDist
-        return applyCombinedManualOptions(pair.first)
+        return applyCombinedManualOptions(pair.first, cancelOngoingAf = !wasActive)
     }
 
     private fun resetAutoFocus(cameraId: String): Boolean {
         clearManualStateIfCameraChanged(cameraId)
         manualAfActive = false
         manualFocusDiopters = 0.0f
-        return applyCombinedManualOptions(cameraId)
+        return applyCombinedManualOptions(cameraId, cancelOngoingAf = true)
     }
 
     private fun setManualExposure(cameraId: String, iso: Double, durationSec: Double): Boolean {
@@ -561,7 +633,9 @@ class MainActivity : FlutterActivity() {
     private fun decodePhotoToRgba(
         sourcePath: String,
         outputRawPath: String,
-        maxLongEdge: Int
+        maxLongEdge: Int,
+        apertureFNumber: Double = 2.8,
+        bokehStyle: String = "smooth"
     ): Map<String, Int> {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourcePath, bounds)
@@ -646,10 +720,213 @@ class MainActivity : FlutterActivity() {
         val height = bitmap.height
         val buffer = ByteBuffer.allocate(width * height * 4)
         bitmap.copyPixelsToBuffer(buffer)
+        val rgba = buffer.array()
+        applyApertureBokehIfNeeded(bitmap, rgba, width, height, apertureFNumber, bokehStyle)
         bitmap.recycle()
 
-        File(outputRawPath).writeBytes(buffer.array())
+        File(outputRawPath).writeBytes(rgba)
         return mapOf("width" to width, "height" to height)
+    }
+
+    /// Aperture-driven Depth-of-Field / Bokeh simulation matching iOS:
+    /// Uses Google ML Kit Subject Segmentation on a 512px proxy so people & objects
+    /// stay sharp while backgrounds blur proportionally to (1.4 / f)^1.35.
+    /// Holga (f/8), QuickSnap (f/10), and Polaroid (f/11) preserve authentic deep focus.
+    private fun applyApertureBokehIfNeeded(
+        fullBitmap: Bitmap,
+        fullRgba: ByteArray,
+        width: Int,
+        height: Int,
+        apertureFNumber: Double,
+        bokehStyle: String
+    ) {
+        if (apertureFNumber >= 7.5) return
+        val bokehStrength = (1.4 / max(1.0, apertureFNumber)).pow(1.35).coerceIn(0.0, 1.0)
+        if (bokehStrength < 0.08) return
+
+        val proxyMax = 512
+        val scale = min(1f, proxyMax.toFloat() / max(width, height).toFloat())
+        val pw = max(32, (width * scale).roundToInt())
+        val ph = max(32, (height * scale).roundToInt())
+        val proxyBitmap = Bitmap.createScaledBitmap(fullBitmap, pw, ph, true)
+
+        val maskFloats = try {
+            val options = SubjectSegmenterOptions.Builder()
+                .enableForegroundConfidenceMask()
+                .build()
+            val segmenter = SubjectSegmentation.getClient(options)
+            try {
+                val inputImage = InputImage.fromBitmap(proxyBitmap, 0)
+                val result = Tasks.await(segmenter.process(inputImage), 2500L, TimeUnit.MILLISECONDS)
+                val conf = result.foregroundConfidenceMask ?: return
+                conf.rewind()
+                val arr = FloatArray(pw * ph)
+                conf.get(arr)
+                arr
+            } finally {
+                segmenter.close()
+            }
+        } catch (e: Exception) {
+            Log.w("VintageCamera", "Subject bokeh skipped: ${e.message}")
+            return
+        } finally {
+            if (proxyBitmap !== fullBitmap) proxyBitmap.recycle()
+        }
+
+        // Skip bokeh on flat scenes/landscapes with no clear foreground subject.
+        var fgPixels = 0
+        for (v in maskFloats) {
+            if (v > 0.5f) fgPixels++
+        }
+        val fgRatio = fgPixels.toFloat() / (pw * ph).toFloat()
+        if (fgRatio < 0.03f || fgRatio > 0.94f) return
+
+        // Downscale to 0.25x for fast creamy bokeh matching iOS speed.
+        val bw = max(48, (width * 0.25f).roundToInt())
+        val bh = max(48, (height * 0.25f).roundToInt())
+        val smallBitmap = Bitmap.createScaledBitmap(fullBitmap, bw, bh, true)
+        val smallPixels = IntArray(bw * bh)
+        smallBitmap.getPixels(smallPixels, 0, bw, 0, 0, bw, bh)
+        smallBitmap.recycle()
+
+        val scaleRef = max(1.0, min(width, height).toDouble() / 1920.0)
+        val radius = (bokehStrength * 20.0 * scaleRef * 0.25).roundToInt().coerceIn(2, 18)
+        val passes = if (bokehStyle == "heptagonal") 2 else 3
+        val boostHighlights = bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"
+        blurArgbInPlace(smallPixels, bw, bh, radius, passes, boostHighlights)
+
+        val blurredBitmap = Bitmap.createBitmap(smallPixels, bw, bh, Bitmap.Config.ARGB_8888)
+        val upscaledBg = Bitmap.createScaledBitmap(blurredBitmap, width, height, true)
+        blurredBitmap.recycle()
+
+        val bgBuf = ByteBuffer.allocate(width * height * 4)
+        upscaledBg.copyPixelsToBuffer(bgBuf)
+        upscaledBg.recycle()
+        val bgRgba = bgBuf.array()
+
+        // Bilinearly sample mask and composite sharp foreground over blurred background.
+        val xScale = (pw - 1).toFloat() / max(1, width - 1).toFloat()
+        val yScale = (ph - 1).toFloat() / max(1, height - 1).toFloat()
+        for (y in 0 until height) {
+            val fy = (y * yScale).coerceIn(0f, (ph - 1).toFloat())
+            val y0 = fy.toInt()
+            val y1 = min(ph - 1, y0 + 1)
+            val ty = fy - y0
+            val mRow0 = y0 * pw
+            val mRow1 = y1 * pw
+            val rowOffset = y * width * 4
+
+            for (x in 0 until width) {
+                val fx = (x * xScale).coerceIn(0f, (pw - 1).toFloat())
+                val x0 = fx.toInt()
+                val x1 = min(pw - 1, x0 + 1)
+                val tx = fx - x0
+
+                val top = maskFloats[mRow0 + x0] + (maskFloats[mRow0 + x1] - maskFloats[mRow0 + x0]) * tx
+                val bot = maskFloats[mRow1 + x0] + (maskFloats[mRow1 + x1] - maskFloats[mRow1 + x0]) * tx
+                val fgAlpha = (top + (bot - top) * ty).coerceIn(0f, 1f)
+                if (fgAlpha >= 0.99f) continue
+
+                val idx = rowOffset + x * 4
+                val invFg = 1f - fgAlpha
+                fullRgba[idx] = ((fullRgba[idx].toInt() and 0xFF) * fgAlpha + (bgRgba[idx].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
+                fullRgba[idx + 1] = ((fullRgba[idx + 1].toInt() and 0xFF) * fgAlpha + (bgRgba[idx + 1].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
+                fullRgba[idx + 2] = ((fullRgba[idx + 2].toInt() and 0xFF) * fgAlpha + (bgRgba[idx + 2].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+    }
+
+    private fun blurArgbInPlace(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        radius: Int,
+        passes: Int,
+        boostHighlights: Boolean
+    ) {
+        val len = w * h
+        val r = FloatArray(len)
+        val g = FloatArray(len)
+        val b = FloatArray(len)
+        for (i in 0 until len) {
+            val c = pixels[i]
+            var pr = ((c shr 16) and 0xFF).toFloat()
+            var pg = ((c shr 8) and 0xFF).toFloat()
+            var pb = (c and 0xFF).toFloat()
+            if (boostHighlights) {
+                val lum = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                if (lum > 215f) {
+                    val gain = 1f + ((lum - 215f) / 40f) * 0.22f
+                    pr *= gain
+                    pg *= gain
+                    pb *= gain
+                }
+            }
+            r[i] = pr
+            g[i] = pg
+            b[i] = pb
+        }
+
+        val tmpR = FloatArray(len)
+        val tmpG = FloatArray(len)
+        val tmpB = FloatArray(len)
+        val div = (radius * 2 + 1).toFloat()
+
+        repeat(passes) {
+            // Horizontal pass (prefix sum for O(1) per pixel)
+            for (y in 0 until h) {
+                val row = y * w
+                var sr = r[row] * (radius + 1)
+                var sg = g[row] * (radius + 1)
+                var sb = b[row] * (radius + 1)
+                for (k in 1..radius) {
+                    val idx = row + min(w - 1, k)
+                    sr += r[idx]
+                    sg += g[idx]
+                    sb += b[idx]
+                }
+                for (x in 0 until w) {
+                    tmpR[row + x] = sr / div
+                    tmpG[row + x] = sg / div
+                    tmpB[row + x] = sb / div
+                    val addIdx = row + min(w - 1, x + radius + 1)
+                    val remIdx = row + max(0, x - radius)
+                    sr += r[addIdx] - r[remIdx]
+                    sg += g[addIdx] - g[remIdx]
+                    sb += b[addIdx] - b[remIdx]
+                }
+            }
+            // Vertical pass
+            for (x in 0 until w) {
+                var sr = tmpR[x] * (radius + 1)
+                var sg = tmpG[x] * (radius + 1)
+                var sb = tmpB[x] * (radius + 1)
+                for (k in 1..radius) {
+                    val idx = min(h - 1, k) * w + x
+                    sr += tmpR[idx]
+                    sg += tmpG[idx]
+                    sb += tmpB[idx]
+                }
+                for (y in 0 until h) {
+                    val idx = y * w + x
+                    r[idx] = sr / div
+                    g[idx] = sg / div
+                    b[idx] = sb / div
+                    val addIdx = min(h - 1, y + radius + 1) * w + x
+                    val remIdx = max(0, y - radius) * w + x
+                    sr += tmpR[addIdx] - tmpR[remIdx]
+                    sg += tmpG[addIdx] - tmpG[remIdx]
+                    sb += tmpB[addIdx] - tmpB[remIdx]
+                }
+            }
+        }
+
+        for (i in 0 until len) {
+            val ir = r[i].roundToInt().coerceIn(0, 255)
+            val ig = g[i].roundToInt().coerceIn(0, 255)
+            val ib = b[i].roundToInt().coerceIn(0, 255)
+            pixels[i] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+        }
     }
 
     private fun encodeRgbaToJpeg(
