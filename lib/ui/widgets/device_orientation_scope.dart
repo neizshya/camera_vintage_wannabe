@@ -4,33 +4,55 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Ensures all screens, sheets, dialogs, and snackbars follow upside-down
-/// (`portraitDown`) orientation even on Face ID iPhones where UIKit suppresses
-/// native window rotation for `UIInterfaceOrientationPortraitUpsideDown`.
-///
-/// On Android and non-Face-ID iOS devices that rotate natively, this is a no-op.
-class UpsideDownOrientationAdapter extends StatefulWidget {
-  const UpsideDownOrientationAdapter({
+/// Tracks physical device orientation while keeping the app window locked in
+/// `portraitUp`, just like Apple Camera. Individual icons and controls wrap
+/// themselves in [RotateWithDevice] so only small UI chrome rotates smoothly
+/// without reflowing or jumping the entire screen layout.
+class DeviceOrientationScope extends StatefulWidget {
+  const DeviceOrientationScope({
     super.key,
     required this.child,
   });
 
   final Widget child;
 
+  static String orientationOf(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<_DeviceOrientationInherited>()
+            ?.orientation ??
+        'portraitUp';
+  }
+
+  static double targetTurnsFor(String orientation) {
+    return switch (orientation) {
+      'landscapeLeft' => 0.25,
+      'landscapeRight' => -0.25,
+      'portraitDown' => 0.5,
+      _ => 0.0,
+    };
+  }
+
+  static int quarterTurnsFor(String orientation) {
+    return switch (orientation) {
+      'landscapeLeft' => 1,
+      'landscapeRight' => 3,
+      'portraitDown' => 2,
+      _ => 0,
+    };
+  }
+
   @override
-  State<UpsideDownOrientationAdapter> createState() =>
-      _UpsideDownOrientationAdapterState();
+  State<DeviceOrientationScope> createState() => _DeviceOrientationScopeState();
 }
 
-class _UpsideDownOrientationAdapterState
-    extends State<UpsideDownOrientationAdapter> {
+class _DeviceOrientationScopeState extends State<DeviceOrientationScope> {
   static const EventChannel _orientationEvents =
       EventChannel('com.neizshya.vintagecamera/orientation');
   static const MethodChannel _metadataChannel =
       MethodChannel('com.neizshya.vintagecamera/metadata');
 
   StreamSubscription<dynamic>? _subscription;
-  String _physicalOrientation = 'portraitUp';
+  String _orientation = 'portraitUp';
 
   @override
   void initState() {
@@ -39,8 +61,8 @@ class _UpsideDownOrientationAdapterState
       _loadInitialOrientation();
       _subscription = _orientationEvents.receiveBroadcastStream().listen(
         (event) {
-          if (event is String && event != _physicalOrientation && mounted) {
-            setState(() => _physicalOrientation = event);
+          if (event is String && event != _orientation && mounted) {
+            setState(() => _orientation = event);
           }
         },
         onError: (_) {
@@ -54,8 +76,8 @@ class _UpsideDownOrientationAdapterState
     try {
       final value =
           await _metadataChannel.invokeMethod<String>('getDeviceOrientation');
-      if (value != null && value != _physicalOrientation && mounted) {
-        setState(() => _physicalOrientation = value);
+      if (value != null && value != _orientation && mounted) {
+        setState(() => _orientation = value);
       }
     } on MissingPluginException {
       // No-op in tests.
@@ -72,32 +94,88 @@ class _UpsideDownOrientationAdapterState
 
   @override
   Widget build(BuildContext context) {
-    final shouldFlip = Platform.isIOS &&
-        _physicalOrientation == 'portraitDown' &&
-        MediaQuery.orientationOf(context) == Orientation.portrait;
+    return _DeviceOrientationInherited(
+      orientation: _orientation,
+      child: widget.child,
+    );
+  }
+}
 
-    if (!shouldFlip) {
-      return widget.child;
+class _DeviceOrientationInherited extends InheritedWidget {
+  const _DeviceOrientationInherited({
+    required this.orientation,
+    required super.child,
+  });
+
+  final String orientation;
+
+  @override
+  bool updateShouldNotify(covariant _DeviceOrientationInherited oldWidget) {
+    return oldWidget.orientation != orientation;
+  }
+}
+
+/// Resets ambient device orientation to `portraitUp` for subtrees already
+/// rotated via [RotatedBox] so nested [RotateWithDevice] icons never double-rotate.
+class DeviceOrientationReset extends StatelessWidget {
+  const DeviceOrientationReset({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return _DeviceOrientationInherited(
+      orientation: 'portraitUp',
+      child: child,
+    );
+  }
+}
+
+/// Smoothly rotates an individual icon, badge, thumbnail, or compact control
+/// in place to stay upright with gravity while the parent layout stays fixed.
+class RotateWithDevice extends StatefulWidget {
+  const RotateWithDevice({
+    super.key,
+    required this.child,
+    this.duration = const Duration(milliseconds: 220),
+  });
+
+  final Widget child;
+  final Duration duration;
+
+  @override
+  State<RotateWithDevice> createState() => _RotateWithDeviceState();
+}
+
+class _RotateWithDeviceState extends State<RotateWithDevice> {
+  double _accumulatedTurns = 0.0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final target = DeviceOrientationScope.targetTurnsFor(
+      DeviceOrientationScope.orientationOf(context),
+    );
+    // Compute shortest angular delta so transitions never spin 270° the long way.
+    var delta = target - (_accumulatedTurns % 1.0);
+    while (delta > 0.5) {
+      delta -= 1.0;
     }
+    while (delta < -0.5) {
+      delta += 1.0;
+    }
+    if (delta.abs() > 0.001) {
+      _accumulatedTurns += delta;
+    }
+  }
 
-    final mq = MediaQuery.of(context);
-    EdgeInsets swapEdges(EdgeInsets e) => EdgeInsets.fromLTRB(
-          e.right,
-          e.bottom,
-          e.left,
-          e.top,
-        );
-
-    return RotatedBox(
-      quarterTurns: 2,
-      child: MediaQuery(
-        data: mq.copyWith(
-          padding: swapEdges(mq.padding),
-          viewPadding: swapEdges(mq.viewPadding),
-          viewInsets: swapEdges(mq.viewInsets),
-        ),
-        child: widget.child,
-      ),
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedRotation(
+      turns: _accumulatedTurns,
+      duration: widget.duration,
+      curve: Curves.easeOutCubic,
+      child: widget.child,
     );
   }
 }

@@ -17,9 +17,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-    DeviceOrientation.landscapeLeft,
-    DeviceOrientation.landscapeRight,
   ]);
   runApp(const VintageCameraApp());
 }
@@ -67,7 +64,7 @@ class VintageCameraApp extends StatelessWidget {
       ),
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
-        return UpsideDownOrientationAdapter(child: child);
+        return DeviceOrientationScope(child: child);
       },
     );
   }

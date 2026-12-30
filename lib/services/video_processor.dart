@@ -28,6 +28,7 @@ class VideoProcessor {
     required VideoResolution resolution,
     required VideoFps fps,
     required DateTime recordedAt,
+    String captureOrientation = 'portraitUp',
   }) async {
     final tempDir = await getTemporaryDirectory();
     final timestamp = recordedAt.millisecondsSinceEpoch;
@@ -59,6 +60,7 @@ class VideoProcessor {
         <String, Object>{
           'sourcePath': sourcePath,
           'outputPath': outputPath,
+          'captureOrientation': captureOrientation,
           'colorMatrix': filter.colorMatrix,
           'shadowLift': filter.shadowLift,
           'shadowTintValue': filter.shadowTintValue,

@@ -80,6 +80,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   FilmStock _lastVideoFilm = VintagePresets.hi8Tape;
   int _focusRequestId = 0;
   Offset? _lastFocusPoint;
+  String _videoStartOrientation = 'portraitUp';
 
   CameraController? get cameraController => _cameraService.controller;
 
@@ -911,23 +912,50 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     emit(state.copyWith(status: CameraStatus.capturing, clearError: true));
     String? rawPath;
     String? depthPath;
+    bool usedDepthCapturer = false;
     Future<void>? restorePreviewFuture;
     final previousPath = state.lastCapturedPhoto?.filePath;
     try {
       final capturedAt = _clock();
+      final savedZoom = state.selectedLens.zoomLevel;
+      final savedFlash = state.flashMode;
+      final savedEv = state.isManualExposure ? 0.0 : state.exposureOffset;
+      final savedFocus = _lastFocusPoint;
+      final savedResolution = _resolutionForState(state);
+      final savedAeLocked = state.isAeLocked;
+      final savedAfLocked = state.isAfLocked;
+      final savedManualExp = state.isManualExposure;
+      final savedManualIso = state.manualIso;
+      final savedManualShutter = state.manualShutterSec;
+
+      Future<void> restoreCameraControls() async {
+        if (savedManualExp && state.supportsManualExposure) {
+          await _cameraService.setManualExposure(
+            iso: savedManualIso.clamp(state.minIso, state.maxIso),
+            durationSec: savedManualShutter
+                .clamp(state.minShutterSec, state.maxShutterSec),
+          );
+        } else if (savedEv.abs() >= 0.01) {
+          await _cameraService.setExposureOffset(savedEv);
+        }
+        if (savedAeLocked) {
+          await _cameraService.setExposureLocked(true);
+        }
+        if (savedAfLocked) {
+          await _cameraService.setFocusLocked(true);
+        }
+      }
+
+      // Skip hardware depth capture when Manual Focus (MF) or Manual Exposure (ISO/SS)
+      // is active so real sensor optics & manual exposure stay 100% faithful to EXIF.
       final shouldUseHardwareDepth = Platform.isIOS &&
           !state.isVideoMode &&
           !state.isManualFocus &&
+          !state.isManualExposure &&
           state.activeFilter.apertureFNumber < 7.5 &&
           await _cameraService.hasDepthCamera();
 
       if (shouldUseHardwareDepth) {
-        final savedZoom = state.selectedLens.zoomLevel;
-        final savedFlash = state.flashMode;
-        final savedEv = state.isManualExposure ? 0.0 : state.exposureOffset;
-        final savedFocus = _lastFocusPoint;
-        final savedResolution = _resolutionForState(state);
-
         await _cameraService.dispose();
         final depthResult = await _cameraService.captureDepthPhoto(
           zoom: savedZoom,
@@ -947,12 +975,12 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         if (depthResult != null) {
           rawPath = depthResult.sourcePath;
           depthPath = depthResult.depthPath;
+          usedDepthCapturer = true;
         } else {
           await restorePreviewFuture;
           restorePreviewFuture = null;
-          if (savedEv.abs() >= 0.01) {
-            await _cameraService.setExposureOffset(savedEv);
-          }
+          if (isClosed) return;
+          await restoreCameraControls();
           rawPath = await _cameraService.takePicture();
         }
       } else {
@@ -967,6 +995,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         depthPath: depthPath,
         focusPointX: _lastFocusPoint?.dx,
         focusPointY: _lastFocusPoint?.dy,
+        applyPhysicalOrientation: Platform.isIOS && !usedDepthCapturer,
       );
       await _metadataService.writePhotoMetadata(
         filePath: renderedPath,
@@ -975,10 +1004,9 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         lens: state.selectedLens,
         film: state.selectedFilm,
         capturedAt: capturedAt,
-        exposureBias: state.isManualExposure ? 0.0 : state.exposureOffset,
-        manualIso: state.isManualExposure ? state.manualIso.round() : null,
-        manualShutterSec:
-            state.isManualExposure ? state.manualShutterSec : null,
+        exposureBias: savedEv,
+        manualIso: savedManualExp ? savedManualIso.round() : null,
+        manualShutterSec: savedManualExp ? savedManualShutter : null,
       );
       await _galleryService.saveImage(renderedPath);
       _tryDeleteFile(rawPath);
@@ -989,21 +1017,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
 
       if (restorePreviewFuture != null) {
         await restorePreviewFuture;
-        if (state.isManualExposure && state.supportsManualExposure) {
-          await _cameraService.setManualExposure(
-            iso: state.manualIso.clamp(state.minIso, state.maxIso),
-            durationSec: state.manualShutterSec
-                .clamp(state.minShutterSec, state.maxShutterSec),
-          );
-        } else if (state.exposureOffset.abs() >= 0.01) {
-          await _cameraService.setExposureOffset(state.exposureOffset);
-        }
-        if (state.isAeLocked) {
-          await _cameraService.setExposureLocked(true);
-        }
-        if (state.isAfLocked) {
-          await _cameraService.setFocusLocked(true);
-        }
+        if (isClosed) return;
+        await restoreCameraControls();
       }
 
       if (isClosed) return;
@@ -1032,6 +1047,24 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
       if (restorePreviewFuture != null) {
         try {
           await restorePreviewFuture;
+          if (!isClosed) {
+            if (state.isManualExposure && state.supportsManualExposure) {
+              await _cameraService.setManualExposure(
+                iso: state.manualIso.clamp(state.minIso, state.maxIso),
+                durationSec: state.manualShutterSec
+                    .clamp(state.minShutterSec, state.maxShutterSec),
+              );
+            } else if (!state.isManualExposure &&
+                state.exposureOffset.abs() >= 0.01) {
+              await _cameraService.setExposureOffset(state.exposureOffset);
+            }
+            if (state.isAeLocked) {
+              await _cameraService.setExposureLocked(true);
+            }
+            if (state.isAfLocked) {
+              await _cameraService.setFocusLocked(true);
+            }
+          }
         } catch (_) {}
       }
       if (rawPath != null) _tryDeleteFile(rawPath);
@@ -1057,6 +1090,9 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (!state.isRecording) {
       if (!state.canCapture) return;
       try {
+        _videoStartOrientation = Platform.isIOS
+            ? await _cameraService.getDeviceOrientation()
+            : 'portraitUp';
         await _cameraService.startVideoRecording();
         if (isClosed) return;
         emit(
@@ -1102,6 +1138,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         resolution: state.videoResolution,
         fps: state.videoFps,
         recordedAt: recordedAt,
+        captureOrientation: _videoStartOrientation,
       );
       await _galleryService.saveVideo(renderedPath);
       if (renderedPath != rawVideoPath) {

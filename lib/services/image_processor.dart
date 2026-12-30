@@ -38,6 +38,7 @@ class ImageProcessor {
     String? depthPath,
     double? focusPointX,
     double? focusPointY,
+    bool applyPhysicalOrientation = false,
   }) async {
     final tempDir = await getTemporaryDirectory();
     final timestamp = capturedAt.millisecondsSinceEpoch;
@@ -94,6 +95,7 @@ class ImageProcessor {
               'depthPath': depthPath,
             'focusPointX': ?focusPointX,
             'focusPointY': ?focusPointY,
+            'applyPhysicalOrientation': applyPhysicalOrientation,
             'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
           },
         );

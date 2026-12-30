@@ -38,13 +38,18 @@ class _CameraGuideSheetState extends State<CameraGuideSheet> {
         ? CameraGuideData.videoRecommendations
         : CameraGuideData.photoRecommendations;
     final cameraNote = CameraGuideData.noteForCamera(widget.selectedCamera.id);
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
+    final fallbackMaxH = MediaQuery.sizeOf(context).height * 0.78;
 
     return SafeArea(
       top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Column(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxHeight = constraints.hasBoundedHeight
+              ? constraints.maxHeight.clamp(220.0, fallbackMaxH)
+              : fallbackMaxH;
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 8),
@@ -187,6 +192,8 @@ class _CameraGuideSheetState extends State<CameraGuideSheet> {
             ),
           ],
         ),
+      );
+        },
       ),
     );
   }

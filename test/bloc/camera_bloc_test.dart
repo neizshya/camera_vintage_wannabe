@@ -252,6 +252,7 @@ void main() {
             depthPath: any(named: 'depthPath'),
             focusPointX: any(named: 'focusPointX'),
             focusPointY: any(named: 'focusPointY'),
+            applyPhysicalOrientation: any(named: 'applyPhysicalOrientation'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_1.jpg');
         when(
@@ -309,6 +310,7 @@ void main() {
             depthPath: any(named: 'depthPath'),
             focusPointX: any(named: 'focusPointX'),
             focusPointY: any(named: 'focusPointY'),
+            applyPhysicalOrientation: any(named: 'applyPhysicalOrientation'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_mf.jpg');
         when(
@@ -333,6 +335,7 @@ void main() {
             depthPath: any(named: 'depthPath'),
             focusPointX: any(named: 'focusPointX'),
             focusPointY: any(named: 'focusPointY'),
+            applyPhysicalOrientation: any(named: 'applyPhysicalOrientation'),
           ),
         ).called(1);
       },
@@ -390,6 +393,7 @@ void main() {
             resolution: any(named: 'resolution'),
             fps: any(named: 'fps'),
             recordedAt: any(named: 'recordedAt'),
+            captureOrientation: any(named: 'captureOrientation'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_clip.mov');
         when(() => galleryService.saveVideo('/tmp/vintage_clip.mov'))

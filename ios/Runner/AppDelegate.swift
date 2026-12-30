@@ -68,10 +68,31 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
       object: nil
     )
     handleOrientationChanged()
+    // Seed fallback orientation from active interface orientation when device
+    // starts flat/unknown (e.g. launched directly in landscape or upside-down).
+    if lastPhysicalOrientation == .portrait {
+      let iface = currentInterfaceOrientation()
+      switch iface {
+      case .portraitUpsideDown: lastPhysicalOrientation = .portraitUpsideDown
+      case .landscapeLeft: lastPhysicalOrientation = .landscapeRight
+      case .landscapeRight: lastPhysicalOrientation = .landscapeLeft
+      default: break
+      }
+      depthCapturer.updateFallbackOrientation(lastPhysicalOrientation)
+    }
   }
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+  }
+
+  private func currentInterfaceOrientation() -> UIInterfaceOrientation {
+    guard Thread.isMainThread else { return .portrait }
+    let scene = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive }
+      ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    return scene?.interfaceOrientation ?? .portrait
   }
 
   private func orientationName(for orientation: UIDeviceOrientation) -> String {
@@ -80,6 +101,24 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     case .landscapeLeft: return "landscapeLeft"
     case .landscapeRight: return "landscapeRight"
     default: return "portraitUp"
+    }
+  }
+
+  private func cgOrientation(forDevice orientation: UIDeviceOrientation) -> CGImagePropertyOrientation {
+    switch orientation {
+    case .portraitUpsideDown: return .down
+    case .landscapeLeft: return .left
+    case .landscapeRight: return .right
+    default: return .up
+    }
+  }
+
+  private func cgOrientation(forName name: String) -> CGImagePropertyOrientation {
+    switch name {
+    case "portraitDown": return .down
+    case "landscapeLeft": return .left
+    case "landscapeRight": return .right
+    default: return .up
     }
   }
 
@@ -92,8 +131,9 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     if current != lastPhysicalOrientation {
       lastPhysicalOrientation = current
       depthCapturer.updateFallbackOrientation(current)
-      orientationSink?(orientationName(for: current))
     }
+    // Emit even when orientation matches last value if interfaceOrientation changed asynchronously.
+    orientationSink?(orientationName(for: lastPhysicalOrientation))
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
@@ -423,11 +463,21 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
         let outputURL = URL(fileURLWithPath: outputPath)
         try? FileManager.default.removeItem(at: outputURL)
 
-        guard let rawImage = CIImage(contentsOf: sourceURL, options: [.applyOrientationProperty: true]) else {
+        guard var rawImage = CIImage(contentsOf: sourceURL, options: [.applyOrientationProperty: true]) else {
           DispatchQueue.main.async {
             result(FlutterError(code: "DECODE_FAILED", message: "Cannot load source photo", details: nil))
           }
           return
+        }
+
+        // When preview capture is locked at portraitUp (so only UI chrome rotates),
+        // rotate saved photos upright using the real physical sensor orientation.
+        let applyPhysicalOrientation = (args["applyPhysicalOrientation"] as? Bool) ?? false
+        if applyPhysicalOrientation {
+          let orient = self.cgOrientation(forDevice: self.lastPhysicalOrientation)
+          if orient != .up {
+            rawImage = rawImage.oriented(orient)
+          }
         }
 
         let portraitAspectRatio = (args["portraitAspectRatio"] as? Double) ?? (2.0 / 3.0)
@@ -1141,14 +1191,61 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
       focusDisp = samples[min(samples.count - 1, Int(Double(samples.count) * 0.75))]
     }
 
+    // Fill invalid/missing LiDAR/stereo disparity holes (0 / NaN on dark hair, glass, etc.)
+    // from nearest valid neighbor so foreground edges don't get punched into max blur.
+    var filled = cropped
+    for y in 0..<ch {
+      let row = y * cw
+      var lastValid: Float = 0
+      for x in 0..<cw {
+        let v = filled[row + x]
+        if v > 0.005 {
+          lastValid = v
+        } else if lastValid > 0.005 {
+          filled[row + x] = lastValid
+        }
+      }
+      lastValid = 0
+      for x in stride(from: cw - 1, through: 0, by: -1) {
+        let v = filled[row + x]
+        if v > 0.005 {
+          lastValid = v
+        } else if lastValid > 0.005 {
+          filled[row + x] = lastValid
+        }
+      }
+    }
+    for x in 0..<cw {
+      var lastValid: Float = 0
+      for y in 0..<ch {
+        let idx = y * cw + x
+        let v = filled[idx]
+        if v > 0.005 {
+          lastValid = v
+        } else if lastValid > 0.005 {
+          filled[idx] = lastValid
+        }
+      }
+      lastValid = 0
+      for y in stride(from: ch - 1, through: 0, by: -1) {
+        let idx = y * cw + x
+        let v = filled[idx]
+        if v > 0.005 {
+          lastValid = v
+        } else if lastValid > 0.005 {
+          filled[idx] = lastValid
+        }
+      }
+    }
+
     // Build per-pixel Circle-of-Confusion (0 = sharp, 1 = deep background bokeh) from real disparity.
     let dofSlab = Float(0.14 / max(0.35, bokehStrength))
     let maxSpread: Float = 0.82
     var cocBytes = [UInt8](repeating: 0, count: cw * ch)
     for i in 0..<(cw * ch) {
-      let d = cropped[i]
+      let d = filled[i]
       if d <= 0.005 {
-        cocBytes[i] = 255
+        cocBytes[i] = 0
         continue
       }
       let diff = abs(d - focusDisp)
@@ -1969,11 +2066,14 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     let cameraModel = (args["cameraModel"] as? String) ?? "Camcorder"
     let lensModel = (args["lensModel"] as? String) ?? "Standard"
     let filmName = (args["filmName"] as? String) ?? "Hi8 Tape"
+    let captureOrientationName = (args["captureOrientation"] as? String) ?? "portraitUp"
+    let videoCgOrient = cgOrientation(forName: captureOrientationName)
+    let swapVideoDims = (videoCgOrient == .left || videoCgOrient == .right)
 
     // Compute oriented video dimensions & target cropped render size (even pixel sizes)
     let transformedSize = videoTrack.naturalSize.applying(videoTrack.preferredTransform)
-    let orientedW = abs(transformedSize.width)
-    let orientedH = abs(transformedSize.height)
+    let orientedW = swapVideoDims ? abs(transformedSize.height) : abs(transformedSize.width)
+    let orientedH = swapVideoDims ? abs(transformedSize.width) : abs(transformedSize.height)
     let isPortrait = orientedH >= orientedW
     let targetRatio = CGFloat(isPortrait ? portraitAspectRatio : (1.0 / portraitAspectRatio))
 
@@ -2034,7 +2134,8 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     }
 
     let composition = AVMutableVideoComposition(asset: asset) { request in
-      let src = request.sourceImage
+      let rawSrc = request.sourceImage
+      let src = videoCgOrient == .up ? rawSrc : rawSrc.oriented(videoCgOrient)
       let srcExtent = src.extent
 
       // 1. Center-crop & scale to target camcorder aspect ratio & resolution
@@ -3131,9 +3232,16 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
       self.timeoutWorkItem = timeout
       self.sessionQueue.asyncAfter(deadline: .now() + 5.0, execute: timeout)
 
-      // Allow AF/AE/LiDAR depth maps a brief settle window after session startup.
-      self.sessionQueue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-        guard let self = self, self.activeResult != nil, let activeOutput = self.photoOutput else { return }
+      // Wait for AF/AE/LiDAR depth maps to settle (up to ~1.0s max) before firing shutter.
+      func fireWhenSettled(attempt: Int) {
+        guard self.activeResult != nil, let activeOutput = self.photoOutput else { return }
+        if attempt < 9 && (device.isAdjustingFocus || device.isAdjustingExposure) {
+          self.sessionQueue.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard self != nil else { return }
+            fireWhenSettled(attempt: attempt + 1)
+          }
+          return
+        }
         let settings: AVCapturePhotoSettings
         if activeOutput.availablePhotoCodecTypes.contains(.hevc) {
           settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
@@ -3155,6 +3263,11 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
           settings.flashMode = desiredFlash
         }
         activeOutput.capturePhoto(with: settings, delegate: self)
+      }
+
+      self.sessionQueue.asyncAfter(deadline: .now() + 0.30) { [weak self] in
+        guard self != nil else { return }
+        fireWhenSettled(attempt: 0)
       }
     }
   }

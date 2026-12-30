@@ -172,6 +172,13 @@ class CameraService {
 
     await setFlashMode(initialFlashMode);
     await setZoomLevel(initialZoom);
+    if (Platform.isIOS) {
+      try {
+        await nextController.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      } on CameraException {
+        // Ignore if device refuses capture orientation lock.
+      }
+    }
   }
 
   Future<void> switchCamera({
@@ -378,6 +385,20 @@ class CameraService {
       }
     } on CameraException {
       // Some lenses do not support tap focus.
+    }
+  }
+
+  /// Returns current physical device orientation from iOS sensors
+  /// (`portraitUp`, `portraitDown`, `landscapeLeft`, `landscapeRight`).
+  Future<String> getDeviceOrientation() async {
+    if (!Platform.isIOS) return 'portraitUp';
+    try {
+      return (await _manualChannel.invokeMethod<String>('getDeviceOrientation')) ??
+          'portraitUp';
+    } on MissingPluginException {
+      return 'portraitUp';
+    } on PlatformException {
+      return 'portraitUp';
     }
   }
 

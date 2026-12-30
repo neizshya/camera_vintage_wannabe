@@ -14,6 +14,7 @@ import '../../data/camera_guide_data.dart';
 import '../../models/video_settings.dart';
 import '../theme/camera_theme.dart';
 import '../widgets/camera_guide_sheet.dart';
+import '../widgets/device_orientation_scope.dart';
 import '../widgets/gear_selector_bar.dart';
 import '../widgets/pro_control_bar.dart';
 import '../widgets/viewfinder_overlay.dart';
@@ -264,16 +265,443 @@ class _CameraScreenState extends State<CameraScreen>
               );
             }
 
-            return Column(
+            final physicalOrientation =
+                DeviceOrientationScope.orientationOf(context);
+            final isPortraitDown = physicalOrientation == 'portraitDown';
+            final isLandscapeLeft = physicalOrientation == 'landscapeLeft';
+            final isLandscapeRight = physicalOrientation == 'landscapeRight';
+            final isPhysicalLandscape = isLandscapeLeft || isLandscapeRight;
+
+            // Compute exact safe margins so the permanently mounted viewfinder glides
+            // smoothly via AnimatedPadding without ever unmounting CameraPreview.
+            const portraitTopH = 61.0;
+            final portraitBottomH = state.isProMode ? 386.0 : 280.0;
+            const landTopW = 60.0;
+            final landBottomW = state.isProMode ? 186.0 : 94.0;
+            const landRailH = 92.0;
+
+            final EdgeInsets viewfinderInsets;
+            if (isLandscapeLeft) {
+              viewfinderInsets = EdgeInsets.fromLTRB(
+                landBottomW,
+                4,
+                landTopW,
+                landRailH,
+              );
+            } else if (isLandscapeRight) {
+              viewfinderInsets = EdgeInsets.fromLTRB(
+                landTopW,
+                landRailH,
+                landBottomW,
+                4,
+              );
+            } else if (isPortraitDown) {
+              viewfinderInsets = EdgeInsets.fromLTRB(
+                0,
+                portraitBottomH,
+                0,
+                portraitTopH,
+              );
+            } else {
+              viewfinderInsets = EdgeInsets.fromLTRB(
+                0,
+                portraitTopH,
+                0,
+                portraitBottomH,
+              );
+            }
+
+            final Widget chromeOverlay;
+            if (isPhysicalLandscape) {
+              chromeOverlay = _buildPhysicalLandscapeChrome(
+                context,
+                state,
+                bloc,
+                isLandscapeLeft: isLandscapeLeft,
+              );
+            } else if (isPortraitDown) {
+              chromeOverlay = Stack(
+                key: const ValueKey<String>('chrome_portraitDown'),
+                fit: StackFit.expand,
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildRotatedChrome(
+                      quarterTurns: 2,
+                      child: _buildRetroBottomDeck(context, state),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildRotatedChrome(
+                      quarterTurns: 2,
+                      child: _buildRetroTopPlate(context, state),
+                    ),
+                  ),
+                ],
+              );
+            } else {
+              chromeOverlay = Stack(
+                key: const ValueKey<String>('chrome_portraitUp'),
+                fit: StackFit.expand,
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildRetroTopPlate(context, state),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildRetroBottomDeck(context, state),
+                  ),
+                ],
+              );
+            }
+
+            return Stack(
+              fit: StackFit.expand,
               children: [
-                _buildRetroTopPlate(context, state),
-                Expanded(child: viewfinderArea),
-                _buildRetroBottomDeck(context, state),
+                Container(color: const Color(0xFF11100F)),
+                AnimatedPadding(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  padding: viewfinderInsets,
+                  child: viewfinderArea,
+                ),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 240),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ...previousChildren,
+                      ?currentChild,
+                    ],
+                  ),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.97, end: 1.0)
+                          .animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: chromeOverlay,
+                ),
               ],
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildRotatedChrome({
+    required int quarterTurns,
+    required Widget child,
+  }) {
+    if (quarterTurns == 0) return child;
+    return RotatedBox(
+      quarterTurns: quarterTurns,
+      child: DeviceOrientationReset(child: child),
+    );
+  }
+
+  Widget _buildLandscapeCompactGearBar(
+    BuildContext context,
+    CameraState state,
+    CameraBloc bloc,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: state.isRecording ? null : () => _showGearSheet(context, bloc),
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF10100E),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFF2D2B27)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'BODY: ${state.selectedCamera.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Courier',
+                    color: CameraThemeTokens.textPrimary,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'LENS: ${state.selectedLens.focalLength}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'Courier',
+                    color: CameraThemeTokens.accent,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${state.isVideoMode ? "TAPE" : "FILM"}: ${state.selectedFilm.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontFamily: 'Courier',
+                    color: CameraThemeTokens.textSecondary,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.tune,
+                size: 13,
+                color: CameraThemeTokens.accent,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPhysicalLandscapeChrome(
+    BuildContext context,
+    CameraState state,
+    CameraBloc bloc, {
+    required bool isLandscapeLeft,
+  }) {
+    final turns = isLandscapeLeft ? 1 : 3;
+    const topThickness = 60.0;
+    final bottomThickness = state.isProMode ? 186.0 : 94.0;
+    const railThickness = 92.0;
+
+    final topBar = _buildRotatedChrome(
+      quarterTurns: turns,
+      child: _buildRetroTopPlate(context, state),
+    );
+
+    final bottomBar = _buildRotatedChrome(
+      quarterTurns: turns,
+      child: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1F1E1B), Color(0xFF141311)],
+          ),
+          border: Border(
+            top: BorderSide(color: Color(0xFF34312C), width: 1),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildModeAndVideoFormatStrip(context, state),
+            _buildLandscapeCompactGearBar(context, state, bloc),
+            if (state.isProMode)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: ProControlBar(
+                  exposureOffset: state.exposureOffset,
+                  minExposureOffset: state.minExposureOffset,
+                  maxExposureOffset: state.maxExposureOffset,
+                  isAeLocked: state.isAeLocked,
+                  isAfLocked: state.isAfLocked,
+                  supportsManualFocus: state.supportsManualFocus,
+                  supportsManualExposure: state.supportsManualExposure,
+                  isManualFocus: state.isManualFocus,
+                  manualFocusPosition: state.manualFocusPosition,
+                  isManualExposure: state.isManualExposure,
+                  manualIso: state.manualIso,
+                  manualShutterSec: state.manualShutterSec,
+                  minIso: state.minIso,
+                  maxIso: state.maxIso,
+                  minShutterSec: state.minShutterSec,
+                  maxShutterSec: state.maxShutterSec,
+                  onExposureChanged: (ev) =>
+                      bloc.add(ExposureOffsetChanged(ev)),
+                  onExposureReset: () =>
+                      bloc.add(const ExposureOffsetChanged(0.0)),
+                  onAeLockToggled: () => bloc.add(const AeLockToggled()),
+                  onAfLockToggled: () => bloc.add(const AfLockToggled()),
+                  onManualFocusChanged: (pos) =>
+                      bloc.add(ManualFocusChanged(pos)),
+                  onManualFocusReset: () =>
+                      bloc.add(const ManualFocusReset()),
+                  onManualIsoChanged: (iso) =>
+                      bloc.add(ManualIsoChanged(iso)),
+                  onManualShutterChanged: (sec) =>
+                      bloc.add(ManualShutterChanged(sec)),
+                  onManualExposureReset: () =>
+                      bloc.add(const ManualExposureReset()),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    final thumbButton = _buildRotatedChrome(
+      quarterTurns: turns,
+      child: _GalleryThumbButton(
+        latestAsset: state.galleryAssets.isNotEmpty
+            ? state.galleryAssets.first
+            : null,
+        fallbackFilePath: state.lastCapturedPhoto?.filePath,
+        latestCapturedAt: state.lastCapturedPhoto?.capturedAt,
+        photoCount: state.galleryAssets.length,
+        onTap: state.isRecording
+            ? () {}
+            : () {
+                if (state.hasPreviewablePhotos) {
+                  _openPreview(context, state);
+                } else {
+                  bloc.add(const GalleryOpened());
+                }
+              },
+      ),
+    );
+
+    final shutterButton = _buildRotatedChrome(
+      quarterTurns: turns,
+      child: _buildMainShutterOrRecButton(context, state),
+    );
+
+    final photosButton = _buildRotatedChrome(
+      quarterTurns: turns,
+      child: Semantics(
+        button: true,
+        enabled: !state.isRecording,
+        label: 'Buka Galeri Photos',
+        child: GestureDetector(
+          onTap: state.isRecording
+              ? null
+              : () => bloc.add(const GalleryOpened()),
+          child: Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF2E2C28), Color(0xFF191815)],
+              ),
+              border: Border.all(
+                color: const Color(0xFF47433D),
+                width: 1.2,
+              ),
+            ),
+            child: const Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.photo_library_outlined,
+                  color: CameraThemeTokens.textPrimary,
+                  size: 19,
+                ),
+                SizedBox(height: 1),
+                Text(
+                  'PHOTOS',
+                  style: TextStyle(
+                    fontFamily: 'Courier',
+                    color: CameraThemeTokens.textSecondary,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // The rail spans the full portrait width (which is physical vertical height in landscape).
+    // Lay out items directly in a Row and rotate each button individually so nothing clips.
+    final shutterRail = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF141311),
+        border: Border(
+          top: isLandscapeLeft
+              ? const BorderSide(color: Color(0xFF34312C), width: 1)
+              : BorderSide.none,
+          bottom: isLandscapeLeft
+              ? BorderSide.none
+              : const BorderSide(color: Color(0xFF34312C), width: 1),
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: isLandscapeLeft
+            ? [thumbButton, shutterButton, photosButton]
+            : [photosButton, shutterButton, thumbButton],
+      ),
+    );
+
+    return Stack(
+      key: ValueKey<String>(
+        isLandscapeLeft ? 'chrome_landscapeLeft' : 'chrome_landscapeRight',
+      ),
+      fit: StackFit.expand,
+      children: [
+        // Physical TOP edge (LCD + PRO/'99/Flash/Switch)
+        Positioned(
+          top: isLandscapeLeft ? 4 : railThickness,
+          bottom: isLandscapeLeft ? railThickness : 4,
+          left: isLandscapeLeft ? null : 0,
+          right: isLandscapeLeft ? 0 : null,
+          width: topThickness,
+          child: topBar,
+        ),
+        // Physical BOTTOM edge (PHOTO|VIDEO, 1080p/FPS, INFO, BODY/LENS/FILM)
+        Positioned(
+          top: isLandscapeLeft ? 4 : railThickness,
+          bottom: isLandscapeLeft ? railThickness : 4,
+          left: isLandscapeLeft ? 0 : null,
+          right: isLandscapeLeft ? null : 0,
+          width: bottomThickness,
+          child: bottomBar,
+        ),
+        // Physical RIGHT edge (Thumb, Shutter, PHOTOS)
+        Positioned(
+          left: 0,
+          right: 0,
+          top: isLandscapeLeft ? null : 0,
+          bottom: isLandscapeLeft ? 0 : null,
+          height: railThickness,
+          child: shutterRail,
+        ),
+      ],
     );
   }
 
@@ -436,6 +864,9 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   void _showGuideSheet(BuildContext context, CameraBloc bloc) {
+    final turns = DeviceOrientationScope.quarterTurnsFor(
+      DeviceOrientationScope.orientationOf(context),
+    );
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
       context: context,
@@ -447,16 +878,19 @@ class _CameraScreenState extends State<CameraScreen>
       builder: (_) => BlocProvider.value(
         value: bloc,
         child: BlocBuilder<CameraBloc, CameraState>(
-          builder: (_, sheetState) => CameraGuideSheet(
-            selectedCamera: sheetState.selectedCamera,
-            selectedLens: sheetState.selectedLens,
-            isVideoMode: sheetState.isVideoMode,
-            isRecording: sheetState.isRecording,
-            onApplyRecommendation: (rec) => _applyGuideRecommendation(bloc, rec),
-            onSelectLens: (lens) {
-              HapticFeedback.selectionClick();
-              bloc.add(LensSelected(lens));
-            },
+          builder: (_, sheetState) => _buildRotatedChrome(
+            quarterTurns: turns,
+            child: CameraGuideSheet(
+              selectedCamera: sheetState.selectedCamera,
+              selectedLens: sheetState.selectedLens,
+              isVideoMode: sheetState.isVideoMode,
+              isRecording: sheetState.isRecording,
+              onApplyRecommendation: (rec) => _applyGuideRecommendation(bloc, rec),
+              onSelectLens: (lens) {
+                HapticFeedback.selectionClick();
+                bloc.add(LensSelected(lens));
+              },
+            ),
           ),
         ),
       ),
@@ -464,6 +898,9 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   void _showGearSheet(BuildContext context, CameraBloc bloc) {
+    final turns = DeviceOrientationScope.quarterTurnsFor(
+      DeviceOrientationScope.orientationOf(context),
+    );
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF191815),
@@ -474,28 +911,31 @@ class _CameraScreenState extends State<CameraScreen>
         value: bloc,
         child: BlocBuilder<CameraBloc, CameraState>(
           builder: (ctx, sheetState) => SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: GearSelectorBar(
-                availableCameras: sheetState.availableCameras,
-                availableFilms: sheetState.availableFilms,
-                selectedCamera: sheetState.selectedCamera,
-                selectedLens: sheetState.selectedLens,
-                selectedFilm: sheetState.selectedFilm,
-                isVideoMode: sheetState.isVideoMode,
-                isRecording: sheetState.isRecording,
-                onCameraSelected: (camera) {
-                  HapticFeedback.selectionClick();
-                  bloc.add(VintageCameraSelected(camera));
-                },
-                onLensSelected: (lens) {
-                  HapticFeedback.selectionClick();
-                  bloc.add(LensSelected(lens));
-                },
-                onFilmSelected: (film) {
-                  HapticFeedback.selectionClick();
-                  bloc.add(FilmSelected(film));
-                },
+            child: _buildRotatedChrome(
+              quarterTurns: turns,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: GearSelectorBar(
+                  availableCameras: sheetState.availableCameras,
+                  availableFilms: sheetState.availableFilms,
+                  selectedCamera: sheetState.selectedCamera,
+                  selectedLens: sheetState.selectedLens,
+                  selectedFilm: sheetState.selectedFilm,
+                  isVideoMode: sheetState.isVideoMode,
+                  isRecording: sheetState.isRecording,
+                  onCameraSelected: (camera) {
+                    HapticFeedback.selectionClick();
+                    bloc.add(VintageCameraSelected(camera));
+                  },
+                  onLensSelected: (lens) {
+                    HapticFeedback.selectionClick();
+                    bloc.add(LensSelected(lens));
+                  },
+                  onFilmSelected: (film) {
+                    HapticFeedback.selectionClick();
+                    bloc.add(FilmSelected(film));
+                  },
+                ),
               ),
             ),
           ),
@@ -851,25 +1291,27 @@ class _CameraScreenState extends State<CameraScreen>
                             width: 1.2,
                           ),
                         ),
-                        child: const Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.photo_library_outlined,
-                              color: CameraThemeTokens.textPrimary,
-                              size: 19,
-                            ),
-                            SizedBox(height: 1),
-                            Text(
-                              'PHOTOS',
-                              style: TextStyle(
-                                fontFamily: 'Courier',
-                                color: CameraThemeTokens.textSecondary,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
+                        child: const RotateWithDevice(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.photo_library_outlined,
+                                color: CameraThemeTokens.textPrimary,
+                                size: 19,
                               ),
-                            ),
-                          ],
+                              SizedBox(height: 1),
+                              Text(
+                                'PHOTOS',
+                                style: TextStyle(
+                                  fontFamily: 'Courier',
+                                  color: CameraThemeTokens.textSecondary,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1083,10 +1525,12 @@ class _CameraScreenState extends State<CameraScreen>
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.info_outline,
-                    size: 13,
-                    color: CameraThemeTokens.lcdPrimary,
+                  RotateWithDevice(
+                    child: Icon(
+                      Icons.info_outline,
+                      size: 13,
+                      color: CameraThemeTokens.lcdPrimary,
+                    ),
                   ),
                   SizedBox(width: 4),
                   Text(
@@ -1350,7 +1794,7 @@ class _MetallicSwitchButton extends StatelessWidget {
                       width: 1.1,
                     ),
                   ),
-                  child: child,
+                  child: RotateWithDevice(child: child),
                 ),
               ),
             ),
@@ -1434,7 +1878,8 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
           : 'Preview galeri',
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Stack(
+        child: RotateWithDevice(
+          child: Stack(
         clipBehavior: Clip.none,
         children: [
           Container(
@@ -1490,6 +1935,7 @@ class _GalleryThumbButtonState extends State<_GalleryThumbButton> {
             ),
         ],
       ),
+        ),
     ),
     );
   }
