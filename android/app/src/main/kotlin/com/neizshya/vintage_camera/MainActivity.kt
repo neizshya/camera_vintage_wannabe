@@ -901,12 +901,41 @@ class MainActivity : FlutterActivity() {
         }
 
         val scaleRef = max(1.0, min(width, height).toDouble() / 1920.0)
-        val radius = (bokehStrength * 22.0 * scaleRef * blurScale).roundToInt().coerceIn(1, 28)
+        // Calibrated optical scale (14.0 instead of 22.0) prevents nuclear sticker-cutout mush
+        // while keeping f/1.4–f/2.0 creamy and f/2.8–f/5.6 naturally restrained.
+        val farRadius = (bokehStrength * 14.0 * scaleRef * blurScale).roundToInt().coerceIn(1, 20)
+        val nearRadius = max(1, (farRadius * 0.42f).roundToInt())
         val passes = if (bokehStyle == "heptagonal") 2 else 3
         val boostHighlights = bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"
-        blurBackgroundNormalizedInPlace(smallPixels, bgWeights, bw, bh, radius, passes, boostHighlights)
 
-        val blurredBitmap = Bitmap.createBitmap(smallPixels, bw, bh, Bitmap.Config.ARGB_8888)
+        val farPixels = smallPixels.copyOf()
+        val nearPixels = smallPixels
+        blurBackgroundNormalizedInPlace(farPixels, bgWeights, bw, bh, farRadius, passes, boostHighlights)
+        blurBackgroundNormalizedInPlace(nearPixels, bgWeights, bw, bh, nearRadius, passes, false)
+
+        // Build a smooth progressive depth-falloff mask from the subject silhouette on the small
+        // grid: pixels close to the subject get gentle `nearPixels`, far background gets `farPixels`.
+        val falloff = FloatArray(bw * bh)
+        for (i in 0 until bw * bh) {
+            falloff[i] = (1f - bgWeights[i]).coerceIn(0f, 1f)
+        }
+        val falloffRadius = max(6, (min(bw, bh) * 0.08f).roundToInt())
+        blurFloatFieldInPlace(falloff, bw, bh, falloffRadius, passes = 2)
+
+        for (i in 0 until bw * bh) {
+            // Smoothstep so near-subject halo stays soft and far background reaches full bokeh.
+            val tNear = (falloff[i] * 1.15f).coerceIn(0f, 1f)
+            val nearW = tNear * tNear * (3f - 2f * tNear)
+            val farW = 1f - nearW
+            val nf = nearPixels[i]
+            val ff = farPixels[i]
+            val r = (((nf shr 16) and 0xFF) * nearW + ((ff shr 16) and 0xFF) * farW).roundToInt().coerceIn(0, 255)
+            val g = (((nf shr 8) and 0xFF) * nearW + ((ff shr 8) and 0xFF) * farW).roundToInt().coerceIn(0, 255)
+            val b = ((nf and 0xFF) * nearW + (ff and 0xFF) * farW).roundToInt().coerceIn(0, 255)
+            nearPixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+
+        val blurredBitmap = Bitmap.createBitmap(nearPixels, bw, bh, Bitmap.Config.ARGB_8888)
         val upscaledBg = Bitmap.createScaledBitmap(blurredBitmap, width, height, true)
         blurredBitmap.recycle()
 
@@ -915,7 +944,7 @@ class MainActivity : FlutterActivity() {
         upscaledBg.recycle()
         val bgRgba = bgBuf.array()
 
-        // Bilinearly sample mask and composite sharp foreground over clean halo-free blurred background.
+        // Bilinearly sample mask and composite sharp foreground over clean progressive background.
         val xScale = (pw - 1).toFloat() / max(1, width - 1).toFloat()
         val yScale = (ph - 1).toFloat() / max(1, height - 1).toFloat()
         for (y in 0 until height) {
@@ -937,8 +966,7 @@ class MainActivity : FlutterActivity() {
                 val bot = maskFloats[mRow1 + x0] + (maskFloats[mRow1 + x1] - maskFloats[mRow1 + x0]) * tx
                 val rawFg = (top + (bot - top) * ty).coerceIn(0f, 1f)
                 if (rawFg >= 0.98f) continue
-                // Slightly tightened smoothstep avoids double-image edge seams around hair/shoulders.
-                val tFg = ((rawFg - 0.12f) / 0.76f).coerceIn(0f, 1f)
+                val tFg = ((rawFg - 0.10f) / 0.80f).coerceIn(0f, 1f)
                 val fgAlpha = tFg * tFg * (3f - 2f * tFg)
 
                 val idx = rowOffset + x * 4
@@ -946,6 +974,32 @@ class MainActivity : FlutterActivity() {
                 fullRgba[idx] = ((fullRgba[idx].toInt() and 0xFF) * fgAlpha + (bgRgba[idx].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
                 fullRgba[idx + 1] = ((fullRgba[idx + 1].toInt() and 0xFF) * fgAlpha + (bgRgba[idx + 1].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
                 fullRgba[idx + 2] = ((fullRgba[idx + 2].toInt() and 0xFF) * fgAlpha + (bgRgba[idx + 2].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+    }
+
+    /// Fast O(1)-per-pixel separable box blur for scalar float falloff fields.
+    private fun blurFloatFieldInPlace(field: FloatArray, w: Int, h: Int, radius: Int, passes: Int) {
+        if (radius <= 0 || passes <= 0) return
+        val tmp = FloatArray(w * h)
+        val div = (radius * 2 + 1).toFloat()
+        repeat(passes) {
+            for (y in 0 until h) {
+                val row = y * w
+                var sum = field[row] * (radius + 1)
+                for (k in 1..radius) sum += field[row + min(w - 1, k)]
+                for (x in 0 until w) {
+                    tmp[row + x] = sum / div
+                    sum += field[row + min(w - 1, x + radius + 1)] - field[row + max(0, x - radius)]
+                }
+            }
+            for (x in 0 until w) {
+                var sum = tmp[x] * (radius + 1)
+                for (k in 1..radius) sum += tmp[min(h - 1, k) * w + x]
+                for (y in 0 until h) {
+                    field[y * w + x] = sum / div
+                    sum += tmp[min(h - 1, y + radius + 1) * w + x] - tmp[max(0, y - radius) * w + x]
+                }
             }
         }
     }
