@@ -274,10 +274,10 @@ class _CameraScreenState extends State<CameraScreen>
 
             // Compute exact safe margins so the permanently mounted viewfinder glides
             // smoothly via AnimatedPadding without ever unmounting CameraPreview.
-            const portraitTopH = 61.0;
-            final portraitBottomH = state.isProMode ? 386.0 : 280.0;
-            const landTopW = 60.0;
-            final landBottomW = state.isProMode ? 186.0 : 94.0;
+            const portraitTopH = 64.0;
+            final portraitBottomH = state.isProMode ? 392.0 : 284.0;
+            const landTopW = 68.0;
+            final landBottomW = state.isProMode ? 208.0 : 96.0;
             const landRailH = 92.0;
 
             final EdgeInsets viewfinderInsets;
@@ -498,8 +498,8 @@ class _CameraScreenState extends State<CameraScreen>
     required bool isLandscapeLeft,
   }) {
     final turns = isLandscapeLeft ? 1 : 3;
-    const topThickness = 60.0;
-    final bottomThickness = state.isProMode ? 186.0 : 94.0;
+    const topThickness = 68.0;
+    final bottomThickness = state.isProMode ? 208.0 : 96.0;
     const railThickness = 92.0;
 
     final topBar = _buildRotatedChrome(

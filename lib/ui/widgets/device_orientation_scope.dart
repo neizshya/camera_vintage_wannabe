@@ -57,7 +57,7 @@ class _DeviceOrientationScopeState extends State<DeviceOrientationScope> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isIOS) {
+    if (Platform.isIOS || Platform.isAndroid) {
       _loadInitialOrientation();
       _subscription = _orientationEvents.receiveBroadcastStream().listen(
         (event) {

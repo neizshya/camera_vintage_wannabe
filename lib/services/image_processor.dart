@@ -124,6 +124,7 @@ class ImageProcessor {
           'focalLengthMm': filter.focalLengthMm,
           'bokehStyle': filter.bokehStyle,
           'disableApertureBokeh': disableApertureBokeh,
+          'applyPhysicalOrientation': applyPhysicalOrientation,
         },
       );
 

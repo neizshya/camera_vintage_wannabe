@@ -172,7 +172,7 @@ class CameraService {
 
     await setFlashMode(initialFlashMode);
     await setZoomLevel(initialZoom);
-    if (Platform.isIOS) {
+    if (Platform.isIOS || Platform.isAndroid) {
       try {
         await nextController.lockCaptureOrientation(DeviceOrientation.portraitUp);
       } on CameraException {
@@ -388,10 +388,10 @@ class CameraService {
     }
   }
 
-  /// Returns current physical device orientation from iOS sensors
+  /// Returns current physical device orientation from iOS/Android sensors
   /// (`portraitUp`, `portraitDown`, `landscapeLeft`, `landscapeRight`).
   Future<String> getDeviceOrientation() async {
-    if (!Platform.isIOS) return 'portraitUp';
+    if (!Platform.isIOS && !Platform.isAndroid) return 'portraitUp';
     try {
       return (await _manualChannel.invokeMethod<String>('getDeviceOrientation')) ??
           'portraitUp';

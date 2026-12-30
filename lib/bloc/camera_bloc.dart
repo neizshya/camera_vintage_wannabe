@@ -995,7 +995,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
         depthPath: depthPath,
         focusPointX: _lastFocusPoint?.dx,
         focusPointY: _lastFocusPoint?.dy,
-        applyPhysicalOrientation: Platform.isIOS && !usedDepthCapturer,
+        applyPhysicalOrientation:
+            (Platform.isIOS || Platform.isAndroid) && !usedDepthCapturer,
       );
       await _metadataService.writePhotoMetadata(
         filePath: renderedPath,
@@ -1090,7 +1091,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (!state.isRecording) {
       if (!state.canCapture) return;
       try {
-        _videoStartOrientation = Platform.isIOS
+        _videoStartOrientation = (Platform.isIOS || Platform.isAndroid)
             ? await _cameraService.getDeviceOrientation()
             : 'portraitUp';
         await _cameraService.startVideoRecording();

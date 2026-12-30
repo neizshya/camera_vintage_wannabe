@@ -38,6 +38,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.OrientationEventListener
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -55,6 +56,7 @@ import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
+import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
 import androidx.media3.transformer.Composition
@@ -65,6 +67,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -82,10 +85,14 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.neizshya.vintagecamera/metadata"
+        private const val ORIENTATION_CHANNEL = "com.neizshya.vintagecamera/orientation"
         private const val LOCATION_REQ_CODE = 4912
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var orientationEventListener: OrientationEventListener? = null
+    private var orientationSink: EventChannel.EventSink? = null
+    @Volatile private var lastPhysicalOrientation = "portraitUp"
     private var activeManualCameraId: String? = null
     private var manualAfActive = false
     private var manualFocusDiopters = 0.0f
@@ -108,10 +115,56 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 handleMethodCall(call, result)
             }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, ORIENTATION_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    orientationSink = events
+                    events?.success(lastPhysicalOrientation)
+                    ensureOrientationListenerStarted()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    orientationSink = null
+                }
+            })
+        ensureOrientationListenerStarted()
+    }
+
+    private fun ensureOrientationListenerStarted() {
+        if (orientationEventListener != null) return
+        val listener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val next = when {
+                    orientation in 45..134 -> "landscapeRight"
+                    orientation in 135..224 -> "portraitDown"
+                    orientation in 225..314 -> "landscapeLeft"
+                    else -> "portraitUp"
+                }
+                if (next != lastPhysicalOrientation) {
+                    lastPhysicalOrientation = next
+                    mainHandler.post { orientationSink?.success(next) }
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) {
+            listener.enable()
+            orientationEventListener = listener
+        }
+    }
+
+    override fun onDestroy() {
+        orientationEventListener?.disable()
+        orientationEventListener = null
+        orientationSink = null
+        super.onDestroy()
     }
 
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "getDeviceOrientation" -> {
+                result.success(lastPhysicalOrientation)
+            }
             "requestLocationPermission" -> {
                 requestLocationAccess()
                 result.success(true)
@@ -164,6 +217,7 @@ class MainActivity : FlutterActivity() {
                 val focalLengthMm = (args?.get("focalLengthMm") as? Number)?.toDouble() ?: 35.0
                 val bokehStyle = (args?.get("bokehStyle") as? String) ?: "smooth"
                 val disableApertureBokeh = (args?.get("disableApertureBokeh") as? Boolean) ?: false
+                val applyPhysicalOrientation = (args?.get("applyPhysicalOrientation") as? Boolean) ?: false
                 if (sourcePath.isNullOrEmpty() || outputRawPath.isNullOrEmpty()) {
                     result.error("INVALID_ARGS", "Missing decode paths", null)
                     return
@@ -177,7 +231,8 @@ class MainActivity : FlutterActivity() {
                             apertureFNumber,
                             focalLengthMm,
                             bokehStyle,
-                            disableApertureBokeh
+                            disableApertureBokeh,
+                            applyPhysicalOrientation
                         )
                         mainHandler.post { result.success(dims) }
                     } catch (e: Exception) {
@@ -641,7 +696,8 @@ class MainActivity : FlutterActivity() {
         apertureFNumber: Double = 2.8,
         focalLengthMm: Double = 35.0,
         bokehStyle: String = "smooth",
-        disableApertureBokeh: Boolean = false
+        disableApertureBokeh: Boolean = false,
+        applyPhysicalOrientation: Boolean = false
     ): Map<String, Int> {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourcePath, bounds)
@@ -700,6 +756,21 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Exception) {
             // Proceed without orientation transform if EXIF cannot be read.
+        }
+
+        // When preview capture is locked at portraitUp (so only UI chrome rotates),
+        // rotate saved photos upright using the physical orientation sensor reading.
+        if (applyPhysicalOrientation) {
+            val physicalDeg = when (lastPhysicalOrientation) {
+                "landscapeLeft" -> 270f
+                "landscapeRight" -> 90f
+                "portraitDown" -> 180f
+                else -> 0f
+            }
+            if (physicalDeg != 0f) {
+                matrix.postRotate(physicalDeg)
+                needsTransform = true
+            }
         }
 
         val currentLong = max(bitmap.width, bitmap.height)
@@ -1129,6 +1200,15 @@ class MainActivity : FlutterActivity() {
             val panasonicOsdDateTime = (args["panasonicOsdDateTime"] as? String) ?: dateStampText
             val letterbox16x9Matte = (args["letterbox16x9Matte"] as? Boolean) ?: false
             val super8FilmEffects = (args["super8FilmEffects"] as? Boolean) ?: false
+            val captureOrientation = (args["captureOrientation"] as? String) ?: "portraitUp"
+            // Media3 ScaleAndRotateTransformation uses counter-clockwise positive degrees.
+            val physicalVideoCcwDeg = when (captureOrientation) {
+                "landscapeLeft" -> 90f
+                "landscapeRight" -> 270f
+                "portraitDown" -> 180f
+                else -> 0f
+            }
+            val swapVideoDims = (captureOrientation == "landscapeLeft" || captureOrientation == "landscapeRight")
 
             // Read oriented source video dimensions.
             val retriever = MediaMetadataRetriever()
@@ -1151,6 +1231,11 @@ class MainActivity : FlutterActivity() {
                 } else {
                     orientedW = rawW
                     orientedH = rawH
+                }
+                if (swapVideoDims) {
+                    val tmp = orientedW
+                    orientedW = orientedH
+                    orientedH = tmp
                 }
             } finally {
                 retriever.release()
@@ -1176,6 +1261,15 @@ class MainActivity : FlutterActivity() {
             }
 
             val videoEffects = mutableListOf<Effect>()
+
+            // 0. Rotate frames upright using physical capture orientation before cropping.
+            if (physicalVideoCcwDeg != 0f) {
+                videoEffects.add(
+                    ScaleAndRotateTransformation.Builder()
+                        .setRotationDegrees(physicalVideoCcwDeg)
+                        .build()
+                )
+            }
 
             // 1. Center-crop & scale to target camcorder aspect ratio & resolution.
             videoEffects.add(
