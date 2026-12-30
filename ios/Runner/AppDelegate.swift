@@ -607,6 +607,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
            !depthPath.isEmpty,
            let depthBokeh = self.renderDepthMapBokeh(
              sourceURL: sourceURL,
+             rawImage: rawImage,
              image: image,
              depthPath: depthPath,
              sourceExtent: srcExt,
@@ -1115,12 +1116,13 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
   }
 
   /// Renders natural optical bokeh using Apple's native Portrait engine (`CIDepthBlurEffect`).
-  /// Tier 1 uses `CIContext.depthBlurEffectFilter(forImageURL:)` so embedded `AVDepthData`,
-  /// `AVCameraCalibrationData`, `AVPortraitEffectsMatte`, and hair/glasses semantic mattes
-  /// drive true per-pixel CoC and clean hair edges.
+  /// Tier 1 uses `depthBlurEffectFilter(for:disparityImage:portraitEffectsMatte:orientation:options:)`
+  /// with EXIF-aligned auxiliary buffers (`disparity`, `portraitEffectsMatte`, `hair`, `glasses`)
+  /// so orientation matches `rawImage` 100% (unlike `forImageURL`, whose `options` are ignored).
   /// Tier 2 falls back to `CIDepthBlurEffect` fed by the sidecar `DisparityFloat32` buffer.
   private func renderDepthMapBokeh(
     sourceURL: URL,
+    rawImage: CIImage,
     image: CIImage,
     depthPath: String,
     sourceExtent: CGRect,
@@ -1137,39 +1139,89 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
       min(16.0, apertureFNumber * pow(50.0 / max(16.0, focalLengthMm), 0.35))
     )
 
-    // Tier 1: Apple native Portrait Engine directly from HEIC auxiliary depth + mattes.
-    let urlOpts: [AnyHashable: Any] = [
-      CIImageOption.applyOrientationProperty: true,
-    ]
-    if let nativeFilter = photoGpuContext.depthBlurEffectFilter(
-      forImageURL: sourceURL,
-      options: urlOpts
-    ) {
-      if nativeFilter.inputKeys.contains("inputAperture") {
-        nativeFilter.setValue(NSNumber(value: effectiveAperture), forKey: "inputAperture")
+    func applyFocusAndAperture(to filter: CIFilter, mapFullFrame: Bool) {
+      if filter.inputKeys.contains("inputAperture") {
+        filter.setValue(NSNumber(value: effectiveAperture), forKey: "inputAperture")
       }
-      if nativeFilter.inputKeys.contains("inputLumaNoiseScale") {
-        nativeFilter.setValue(NSNumber(value: 0.008), forKey: "inputLumaNoiseScale")
+      if filter.inputKeys.contains("inputLumaNoiseScale") {
+        filter.setValue(NSNumber(value: 0.008), forKey: "inputLumaNoiseScale")
       }
       if let fx = focusX, let fy = focusY,
-         nativeFilter.inputKeys.contains("inputFocusRect") {
+         filter.inputKeys.contains("inputFocusRect") {
         let ciPt = uprightCiFocusPoint(fx: fx, fy: fy)
-        let cropNormX = (cropRect.minX - sourceExtent.minX) / max(1.0, sourceExtent.width)
-        let cropNormY = (cropRect.minY - sourceExtent.minY) / max(1.0, sourceExtent.height)
-        let cropNormW = cropRect.width / max(1.0, sourceExtent.width)
-        let cropNormH = cropRect.height / max(1.0, sourceExtent.height)
-        let fullX = cropNormX + ciPt.x * cropNormW
-        let fullY = cropNormY + ciPt.y * cropNormH
-        let boxW = 0.14 * cropNormW
-        let boxH = 0.14 * cropNormH
-        let rx = max(0.0, min(1.0 - boxW, fullX - boxW * 0.5))
-        let ry = max(0.0, min(1.0 - boxH, fullY - boxH * 0.5))
-        nativeFilter.setValue(CIVector(x: rx, y: ry, z: boxW, w: boxH), forKey: "inputFocusRect")
+        if mapFullFrame {
+          let cropNormX = (cropRect.minX - sourceExtent.minX) / max(1.0, sourceExtent.width)
+          let cropNormY = (cropRect.minY - sourceExtent.minY) / max(1.0, sourceExtent.height)
+          let cropNormW = cropRect.width / max(1.0, sourceExtent.width)
+          let cropNormH = cropRect.height / max(1.0, sourceExtent.height)
+          let fullX = cropNormX + ciPt.x * cropNormW
+          let fullY = cropNormY + ciPt.y * cropNormH
+          let boxW = 0.14 * cropNormW
+          let boxH = 0.14 * cropNormH
+          let rx = max(0.0, min(1.0 - boxW, fullX - boxW * 0.5))
+          let ry = max(0.0, min(1.0 - boxH, fullY - boxH * 0.5))
+          filter.setValue(CIVector(x: rx, y: ry, z: boxW, w: boxH), forKey: "inputFocusRect")
+        } else {
+          let boxW: CGFloat = 0.14
+          let boxH: CGFloat = 0.14
+          let rx = max(0.0, min(1.0 - boxW, ciPt.x - boxW * 0.5))
+          let ry = max(0.0, min(1.0 - boxH, ciPt.y - boxH * 0.5))
+          filter.setValue(CIVector(x: rx, y: ry, z: boxW, w: boxH), forKey: "inputFocusRect")
+        }
       }
-      if let rawOut = nativeFilter.outputImage {
+    }
+
+    // Tier 1: EXIF-aligned Apple Portrait engine from embedded HEIC auxiliary depth + mattes.
+    let auxOpts: [CIImageOption: Any] = [.applyOrientationProperty: true]
+    if let dispAux = CIImage(contentsOf: sourceURL, options: auxOpts.merging([.auxiliaryDisparity: true]) { $1 }) {
+      let matteAux = CIImage(contentsOf: sourceURL, options: auxOpts.merging([.auxiliaryPortraitEffectsMatte: true]) { $1 })
+      let hairAux = CIImage(contentsOf: sourceURL, options: auxOpts.merging([.auxiliarySemanticSegmentationHairMatte: true]) { $1 })
+      let glassesAux = CIImage(contentsOf: sourceURL, options: auxOpts.merging([.auxiliarySemanticSegmentationGlassesMatte: true]) { $1 })
+
+      if let nativeFilter = photoGpuContext.depthBlurEffectFilter(
+        for: rawImage,
+        disparityImage: dispAux,
+        portraitEffectsMatte: matteAux,
+        orientation: .up,
+        options: nil
+      ) {
+        if let hairAux = hairAux, nativeFilter.inputKeys.contains("inputHairImage") {
+          nativeFilter.setValue(hairAux, forKey: "inputHairImage")
+        }
+        if let glassesAux = glassesAux, nativeFilter.inputKeys.contains("inputGlassesImage") {
+          nativeFilter.setValue(glassesAux, forKey: "inputGlassesImage")
+        }
+        applyFocusAndAperture(to: nativeFilter, mapFullFrame: true)
+        if let rawOut = nativeFilter.outputImage {
+          NSLog(
+            "[Bokeh] tier=1(nativeAligned) img=%.0fx%.0f disp=%.0fx%.0f matte=%d hair=%d glasses=%d effF=%.2f",
+            sourceExtent.width, sourceExtent.height,
+            dispAux.extent.width, dispAux.extent.height,
+            matteAux != nil ? 1 : 0, hairAux != nil ? 1 : 0, glassesAux != nil ? 1 : 0,
+            effectiveAperture
+          )
+          return rawOut
+            .cropped(to: cropRect)
+            .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+            .cropped(to: outRect)
+        }
+      }
+    }
+
+    // Tier 1b: URL-based native Portrait engine (only when extents match oriented photo).
+    if let urlFilter = photoGpuContext.depthBlurEffectFilter(
+      forImageURL: sourceURL,
+      options: nil
+    ) {
+      applyFocusAndAperture(to: urlFilter, mapFullFrame: true)
+      if let rawOut = urlFilter.outputImage {
         let outExt = rawOut.extent
         if abs(outExt.width - sourceExtent.width) <= 4.0 &&
            abs(outExt.height - sourceExtent.height) <= 4.0 {
+          NSLog(
+            "[Bokeh] tier=1b(nativeURL) img=%.0fx%.0f effF=%.2f",
+            sourceExtent.width, sourceExtent.height, effectiveAperture
+          )
           return rawOut
             .cropped(to: cropRect)
             .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
@@ -1181,6 +1233,7 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     // Tier 2: Direct CIDepthBlurEffect using the aligned sidecar DisparityFloat32 map.
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: depthPath)),
           data.count >= 8 else {
+      NSLog("[Bokeh] tier=visionFallback(noDepthFile)")
       return nil
     }
     let header = data.withUnsafeBytes { ptr -> (Int, Int) in
@@ -1191,11 +1244,13 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     let dw = header.0
     let dh = header.1
     guard dw >= 16, dh >= 16, data.count >= 8 + dw * dh * 4 else {
+      NSLog("[Bokeh] tier=visionFallback(badDepthHeader)")
       return nil
     }
 
     var disp = [Float](repeating: 0, count: dw * dh)
     var validCount = 0
+    var minValid: Float = .greatestFiniteMagnitude
     data.withUnsafeBytes { raw in
       let floats = raw.baseAddress!.advanced(by: 8).assumingMemoryBound(to: Float.self)
       for i in 0..<(dw * dh) {
@@ -1203,10 +1258,14 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
         if v.isFinite && v > 0.005 {
           disp[i] = v
           validCount += 1
+          if v < minValid { minValid = v }
         }
       }
     }
-    guard validCount >= (dw * dh) / 12 else { return nil }
+    guard validCount >= (dw * dh) / 12 else {
+      NSLog("[Bokeh] tier=visionFallback(sparseDepth valid=%d/%d)", validCount, dw * dh)
+      return nil
+    }
 
     // Crop the disparity map identically to the photo's aspect-ratio crop.
     let normX = Double((cropRect.minX - sourceExtent.minX) / max(1.0, sourceExtent.width))
@@ -1228,7 +1287,36 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
       }
     }
 
-    let dispData = cropped.withUnsafeBytes { Data($0) }
+    // Fill isolated invalid disparity holes (NaN/0 on dark hair/glass) using median of valid
+    // 5x5 neighbors so CIDepthBlurEffect does not punch infinity-blur holes inside subjects.
+    let holeFallback = minValid.isFinite ? minValid : 0.1
+    var filled = cropped
+    for y in 0..<ch {
+      for x in 0..<cw {
+        let idx = y * cw + x
+        if cropped[idx] > 0.005 { continue }
+        var nbs: [Float] = []
+        for dy in -2...2 {
+          let ny = y + dy
+          if ny < 0 || ny >= ch { continue }
+          let row = ny * cw
+          for dx in -2...2 {
+            let nx = x + dx
+            if nx < 0 || nx >= cw { continue }
+            let v = cropped[row + nx]
+            if v > 0.005 { nbs.append(v) }
+          }
+        }
+        if !nbs.isEmpty {
+          nbs.sort()
+          filled[idx] = nbs[nbs.count / 2]
+        } else {
+          filled[idx] = holeFallback
+        }
+      }
+    }
+
+    let dispData = filled.withUnsafeBytes { Data($0) }
     let dispCI = CIImage(
       bitmapData: dispData,
       bytesPerRow: cw * MemoryLayout<Float>.size,
@@ -1240,19 +1328,9 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     guard let filter = CIFilter(name: "CIDepthBlurEffect") else { return nil }
     filter.setValue(image, forKey: kCIInputImageKey)
     filter.setValue(dispCI, forKey: "inputDisparityImage")
-    filter.setValue(NSNumber(value: effectiveAperture), forKey: "inputAperture")
     filter.setValue(NSNumber(value: 1.0), forKey: "inputScaleFactor")
-    if filter.inputKeys.contains("inputLumaNoiseScale") {
-      filter.setValue(NSNumber(value: 0.008), forKey: "inputLumaNoiseScale")
-    }
-    if let fx = focusX, let fy = focusY {
-      let ciPt = uprightCiFocusPoint(fx: fx, fy: fy)
-      let boxW: CGFloat = 0.14
-      let boxH: CGFloat = 0.14
-      let rx = max(0.0, min(1.0 - boxW, ciPt.x - boxW * 0.5))
-      let ry = max(0.0, min(1.0 - boxH, ciPt.y - boxH * 0.5))
-      filter.setValue(CIVector(x: rx, y: ry, z: boxW, w: boxH), forKey: "inputFocusRect")
-    }
+    applyFocusAndAperture(to: filter, mapFullFrame: false)
+    NSLog("[Bokeh] tier=2(sidecarDepth) disp=%dx%d valid=%d/%d effF=%.2f", cw, ch, validCount, dw * dh, effectiveAperture)
     return filter.outputImage?.cropped(to: outRect)
   }
 
@@ -2954,9 +3032,12 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
         return
       }
 
-      // Select highest-resolution 4:3 photo format with depth delivery support.
+      // Select highest-quality 4:3 photo format with depth delivery support.
       let depthFormats = device.formats.filter { !$0.supportedDepthDataFormats.isEmpty }
       let bestFormat = depthFormats.max { a, b in
+        if #available(iOS 13.0, *), a.isHighestPhotoQualitySupported != b.isHighestPhotoQualitySupported {
+          return !a.isHighestPhotoQualitySupported
+        }
         let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
         let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
         let ra = Double(da.width) / max(1.0, Double(da.height))
@@ -3059,6 +3140,9 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
 
       if output.isDepthDataDeliverySupported {
         output.isDepthDataDeliveryEnabled = true
+        if #available(iOS 13.0, *) {
+          output.maxPhotoQualityPrioritization = .quality
+        }
         if output.isPortraitEffectsMatteDeliverySupported {
           output.isPortraitEffectsMatteDeliveryEnabled = true
         }
@@ -3070,6 +3154,16 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
             output.enabledSemanticSegmentationMatteTypes = wantedMattes
           }
         }
+        let fmtDims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        let dDims = device.activeDepthDataFormat.map { CMVideoFormatDescriptionGetDimensions($0.formatDescription) }
+        NSLog(
+          "[DepthCapture] device=%@ fmt=%dx%d depthFmt=%dx%d portraitMatte=%d mattes=%d",
+          device.deviceType.rawValue,
+          fmtDims.width, fmtDims.height,
+          dDims?.width ?? 0, dDims?.height ?? 0,
+          output.isPortraitEffectsMatteDeliveryEnabled ? 1 : 0,
+          output.enabledSemanticSegmentationMatteTypes.count
+        )
       } else {
         captureSession.commitConfiguration()
         DispatchQueue.main.async {
@@ -3262,6 +3356,12 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
         }
       }
 
+      NSLog(
+        "[DepthCapture] result hasDepth=%d hasPortraitMatte=%d exif=%u",
+        hasDepth ? 1 : 0,
+        photo.portraitEffectsMatte != nil ? 1 : 0,
+        (photo.metadata[kCGImagePropertyOrientation as String] as? UInt32) ?? 1
+      )
       self.finish(
         payload: [
           "sourcePath": self.activeOutputPath,

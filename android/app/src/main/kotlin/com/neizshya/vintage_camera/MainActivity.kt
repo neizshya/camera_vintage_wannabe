@@ -855,6 +855,10 @@ class MainActivity : FlutterActivity() {
             if (proxyBitmap !== fullBitmap) proxyBitmap.recycle()
         }
 
+        // Filter out detached tiny props & distant secondary background people by keeping only
+        // dominant foreground connected components (matching iOS Vision dominant-instance filter).
+        filterDominantSubjectComponents(maskFloats, pw, ph)
+
         // Skip bokeh on flat scenes/landscapes with no clear foreground subject.
         var fgPixels = 0
         for (v in maskFloats) {
@@ -932,15 +936,115 @@ class MainActivity : FlutterActivity() {
                 val top = maskFloats[mRow0 + x0] + (maskFloats[mRow0 + x1] - maskFloats[mRow0 + x0]) * tx
                 val bot = maskFloats[mRow1 + x0] + (maskFloats[mRow1 + x1] - maskFloats[mRow1 + x0]) * tx
                 val rawFg = (top + (bot - top) * ty).coerceIn(0f, 1f)
-                if (rawFg >= 0.99f) continue
-                // Smoothstep falloff avoids cutout edges for stronger telephoto bokeh.
-                val fgAlpha = rawFg * rawFg * (3f - 2f * rawFg)
+                if (rawFg >= 0.98f) continue
+                // Slightly tightened smoothstep avoids double-image edge seams around hair/shoulders.
+                val tFg = ((rawFg - 0.12f) / 0.76f).coerceIn(0f, 1f)
+                val fgAlpha = tFg * tFg * (3f - 2f * tFg)
 
                 val idx = rowOffset + x * 4
                 val invFg = 1f - fgAlpha
                 fullRgba[idx] = ((fullRgba[idx].toInt() and 0xFF) * fgAlpha + (bgRgba[idx].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
                 fullRgba[idx + 1] = ((fullRgba[idx + 1].toInt() and 0xFF) * fgAlpha + (bgRgba[idx + 1].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
                 fullRgba[idx + 2] = ((fullRgba[idx + 2].toInt() and 0xFF) * fgAlpha + (bgRgba[idx + 2].toInt() and 0xFF) * invFg).roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+    }
+
+    /// Keeps only dominant 4-connected foreground regions (area >= max(3%, 45% of largest))
+    /// so stray desk props and detached background people fall into natural background bokeh.
+    private fun filterDominantSubjectComponents(mask: FloatArray, w: Int, h: Int) {
+        val len = w * h
+        val labels = IntArray(len)
+        val queue = IntArray(len)
+        val areas = ArrayList<Int>(8)
+        areas.add(0) // 1-based label indexing
+        var maxArea = 0
+        var nextLabel = 1
+
+        for (i in 0 until len) {
+            if (labels[i] != 0 || mask[i] <= 0.35f) continue
+            val label = nextLabel++
+            var head = 0
+            var tail = 0
+            queue[tail++] = i
+            labels[i] = label
+            while (head < tail) {
+                val cur = queue[head++]
+                val x = cur % w
+                val y = cur / w
+                if (x > 0) {
+                    val nb = cur - 1
+                    if (labels[nb] == 0 && mask[nb] > 0.35f) {
+                        labels[nb] = label
+                        queue[tail++] = nb
+                    }
+                }
+                if (x + 1 < w) {
+                    val nb = cur + 1
+                    if (labels[nb] == 0 && mask[nb] > 0.35f) {
+                        labels[nb] = label
+                        queue[tail++] = nb
+                    }
+                }
+                if (y > 0) {
+                    val nb = cur - w
+                    if (labels[nb] == 0 && mask[nb] > 0.35f) {
+                        labels[nb] = label
+                        queue[tail++] = nb
+                    }
+                }
+                if (y + 1 < h) {
+                    val nb = cur + w
+                    if (labels[nb] == 0 && mask[nb] > 0.35f) {
+                        labels[nb] = label
+                        queue[tail++] = nb
+                    }
+                }
+            }
+            areas.add(tail)
+            if (tail > maxArea) maxArea = tail
+        }
+
+        if (areas.size <= 2 || maxArea <= 0) return
+        val minKeep = max((len * 0.03).toInt(), (maxArea * 0.45).toInt())
+        val keep = BooleanArray(areas.size)
+        var anyKept = false
+        for (lbl in 1 until areas.size) {
+            if (areas[lbl] >= minKeep) {
+                keep[lbl] = true
+                anyKept = true
+            }
+        }
+        if (!anyKept) return
+
+        // Expand kept mask outward by 3px so soft ML Kit hair/shoulder feathers stay intact
+        // while soft fringes around dropped distant/tiny regions are removed cleanly.
+        var nearKept = BooleanArray(len) { i ->
+            val lbl = labels[i]
+            lbl != 0 && keep[lbl]
+        }
+        repeat(3) {
+            val next = nearKept.copyOf()
+            for (y in 0 until h) {
+                val row = y * w
+                for (x in 0 until w) {
+                    val idx = row + x
+                    if (nearKept[idx]) continue
+                    if ((x > 0 && nearKept[idx - 1]) ||
+                        (x + 1 < w && nearKept[idx + 1]) ||
+                        (y > 0 && nearKept[idx - w]) ||
+                        (y + 1 < h && nearKept[idx + w])
+                    ) {
+                        next[idx] = true
+                    }
+                }
+            }
+            nearKept = next
+        }
+
+        for (i in 0 until len) {
+            if (!nearKept[i]) {
+                mask[i] = 0f
             }
         }
     }
