@@ -585,20 +585,6 @@ class _CameraScreenState extends State<CameraScreen>
                 : CameraThemeTokens.textSecondary,
           ),
         ),
-        _MetallicSwitchButton(
-          tooltip: 'Ganti Kamera',
-          onPressed: state.canCapture && !state.isRecording
-              ? () {
-                  HapticFeedback.selectionClick();
-                  bloc.add(const CameraSwitched());
-                }
-              : null,
-          child: const Icon(
-            Icons.cameraswitch_outlined,
-            size: 16,
-            color: CameraThemeTokens.textSecondary,
-          ),
-        ),
       ],
     );
 
@@ -839,52 +825,6 @@ class _CameraScreenState extends State<CameraScreen>
             },
     );
 
-    final photosButton = Semantics(
-      button: true,
-      enabled: !state.isRecording,
-      label: 'Buka Galeri Photos',
-      child: GestureDetector(
-        onTap:
-            state.isRecording ? null : () => bloc.add(const GalleryOpened()),
-        child: Container(
-          width: 52,
-          height: 52,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF2E2C28), Color(0xFF191815)],
-            ),
-            border: Border.all(
-              color: const Color(0xFF47433D),
-              width: 1.2,
-            ),
-          ),
-          child: const Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.photo_library_outlined,
-                color: CameraThemeTokens.textPrimary,
-                size: 18,
-              ),
-              SizedBox(height: 1),
-              Text(
-                'PHOTOS',
-                style: TextStyle(
-                  fontFamily: 'Courier',
-                  color: CameraThemeTokens.textSecondary,
-                  fontSize: 9.0,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
     final toolsPanel = _buildRotatedChrome(
       quarterTurns: turns,
       child: Container(
@@ -964,7 +904,7 @@ class _CameraScreenState extends State<CameraScreen>
                             bloc.add(const ManualExposureReset()),
                       ),
                     ] else ...[
-                      const SizedBox(height: 8),
+                      SizedBox(height: videoFormatRow != null ? 8 : 22),
                       GearSelectorBar(
                         availableCameras: state.availableCameras,
                         availableFilms: state.availableFilms,
@@ -993,15 +933,24 @@ class _CameraScreenState extends State<CameraScreen>
             ),
             const SizedBox(height: 6),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  thumbButton,
-                  _buildMainShutterOrRecButton(context, state),
-                  photosButton,
-                ],
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: SizedBox(
+                height: 76,
+                width: double.infinity,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: thumbButton,
+                    ),
+                    _buildMainShutterOrRecButton(context, state),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: _buildSwitchCameraButton(context, state),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1458,20 +1407,6 @@ class _CameraScreenState extends State<CameraScreen>
                   : CameraThemeTokens.textSecondary,
             ),
           ),
-          _MetallicSwitchButton(
-            tooltip: 'Ganti Kamera',
-            onPressed: state.canCapture && !state.isRecording
-                ? () {
-                    HapticFeedback.selectionClick();
-                    bloc.add(const CameraSwitched());
-                  }
-                : null,
-            child: const Icon(
-              Icons.cameraswitch_outlined,
-              size: 16,
-              color: CameraThemeTokens.textSecondary,
-            ),
-          ),
         ],
       ),
     );
@@ -1566,84 +1501,92 @@ class _CameraScreenState extends State<CameraScreen>
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 26),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _GalleryThumbButton(
-                  key: const ValueKey('preview_thumbnail_button'),
-                  latestAsset: state.galleryAssets.isNotEmpty
-                      ? state.galleryAssets.first
-                      : null,
-                  fallbackFilePath: state.lastCapturedPhoto?.filePath,
-                  latestCapturedAt: state.lastCapturedPhoto?.capturedAt,
-                  photoCount: state.galleryAssets.length,
-                  onTap: state.isRecording
-                      ? () {}
-                      : () {
-                          if (state.hasPreviewablePhotos) {
-                            _openPreview(context, state);
-                          } else {
-                            bloc.add(const GalleryOpened());
-                          }
-                        },
-                ),
-                _buildMainShutterOrRecButton(context, state),
-                Semantics(
-                  button: true,
-                  enabled: !state.isRecording,
-                  label: 'Buka Galeri Photos',
-                  child: GestureDetector(
-                    key: const ValueKey('open_gallery_button'),
-                    onTap: state.isRecording
-                        ? null
-                        : () => bloc.add(const GalleryOpened()),
-                    child: Opacity(
-                      opacity: state.isRecording ? 0.35 : 1.0,
-                      child: Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [Color(0xFF2E2C28), Color(0xFF191815)],
-                          ),
-                          border: Border.all(
-                            color: const Color(0xFF47433D),
-                            width: 1.2,
-                          ),
-                        ),
-                        child: const RotateWithDevice(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.photo_library_outlined,
-                                color: CameraThemeTokens.textPrimary,
-                                size: 19,
-                              ),
-                              SizedBox(height: 1),
-                              Text(
-                                'PHOTOS',
-                                style: TextStyle(
-                                  fontFamily: 'Courier',
-                                  color: CameraThemeTokens.textSecondary,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+            child: SizedBox(
+              height: 76,
+              width: double.infinity,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _GalleryThumbButton(
+                      key: const ValueKey('preview_thumbnail_button'),
+                      latestAsset: state.galleryAssets.isNotEmpty
+                          ? state.galleryAssets.first
+                          : null,
+                      fallbackFilePath: state.lastCapturedPhoto?.filePath,
+                      latestCapturedAt: state.lastCapturedPhoto?.capturedAt,
+                      photoCount: state.galleryAssets.length,
+                      onTap: state.isRecording
+                          ? () {}
+                          : () {
+                              if (state.hasPreviewablePhotos) {
+                                _openPreview(context, state);
+                              } else {
+                                bloc.add(const GalleryOpened());
+                              }
+                            },
                     ),
                   ),
-                ),
-              ],
+                  _buildMainShutterOrRecButton(context, state),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildSwitchCameraButton(context, state),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSwitchCameraButton(BuildContext context, CameraState state) {
+    final bloc = context.read<CameraBloc>();
+    final enabled = state.canCapture && !state.isRecording;
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: 'Ganti Kamera',
+      child: GestureDetector(
+        key: const ValueKey('switch_camera_button'),
+        onTap: enabled
+            ? () {
+                HapticFeedback.selectionClick();
+                bloc.add(const CameraSwitched());
+              }
+            : null,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 150),
+          opacity: enabled ? 1.0 : 0.35,
+          child: Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF2E2C28), Color(0xFF191815)],
+              ),
+              border: Border.all(
+                color: const Color(0xFF47433D),
+                width: 1.2,
+              ),
+            ),
+            child: const Center(
+              child: RotateWithDevice(
+                child: Icon(
+                  Icons.cameraswitch_outlined,
+                  color: CameraThemeTokens.textPrimary,
+                  size: 22,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
