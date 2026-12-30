@@ -41,6 +41,7 @@ class ProControlBar extends StatefulWidget {
     required this.onManualIsoChanged,
     required this.onManualShutterChanged,
     required this.onManualExposureReset,
+    this.compact = false,
   });
 
   final double exposureOffset;
@@ -68,6 +69,7 @@ class ProControlBar extends StatefulWidget {
   final ValueChanged<double> onManualIsoChanged;
   final ValueChanged<double> onManualShutterChanged;
   final VoidCallback onManualExposureReset;
+  final bool compact;
 
   static String formatShutter(double sec) {
     if (sec >= 0.3) return '${sec.toStringAsFixed(1)}s';
@@ -156,9 +158,87 @@ class _ProControlBarState extends State<ProControlBar> {
     final evVal = widget.exposureOffset;
     final evActive = !widget.isManualExposure && evVal.abs() >= 0.05;
 
+    final tabChipsRow = Row(
+      children: [
+        _ProTabChip(
+          key: const ValueKey('pro_tab_ev'),
+          label: 'EV',
+          value: widget.isManualExposure ? 'MAN' : _formatEv(evVal),
+          isSelected: _activeTab == _ProTab.ev,
+          isActive: evActive,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _activeTab = _ProTab.ev);
+          },
+        ),
+        const SizedBox(width: 4),
+        _ProTabChip(
+          key: const ValueKey('pro_tab_iso'),
+          label: 'ISO',
+          value: widget.isManualExposure
+              ? widget.manualIso.round().toString()
+              : 'AUTO',
+          isSelected: _activeTab == _ProTab.iso,
+          isActive: widget.isManualExposure,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _activeTab = _ProTab.iso);
+          },
+        ),
+        const SizedBox(width: 4),
+        _ProTabChip(
+          key: const ValueKey('pro_tab_shutter'),
+          label: 'SS',
+          value: widget.isManualExposure
+              ? ProControlBar.formatShutter(widget.manualShutterSec)
+              : 'AUTO',
+          isSelected: _activeTab == _ProTab.shutter,
+          isActive: widget.isManualExposure,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _activeTab = _ProTab.shutter);
+          },
+        ),
+        const SizedBox(width: 4),
+        _ProTabChip(
+          key: const ValueKey('pro_tab_focus'),
+          label: 'MF',
+          value: widget.isManualFocus
+              ? ProControlBar.formatFocus(widget.manualFocusPosition)
+              : 'AUTO',
+          isSelected: _activeTab == _ProTab.focus,
+          isActive: widget.isManualFocus,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _activeTab = _ProTab.focus);
+          },
+        ),
+      ],
+    );
+
+    final aeLock = _ProLockPill(
+      key: const ValueKey('pro_ae_lock_button'),
+      label: 'AE',
+      isLocked: widget.isAeLocked,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        widget.onAeLockToggled();
+      },
+    );
+
+    final afLock = _ProLockPill(
+      key: const ValueKey('pro_af_lock_button'),
+      label: 'AF',
+      isLocked: widget.isAfLocked,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        widget.onAfLockToggled();
+      },
+    );
+
     return Container(
       key: const ValueKey('pro_control_bar'),
-      margin: const EdgeInsets.symmetric(horizontal: 14),
+      margin: EdgeInsets.symmetric(horizontal: widget.compact ? 10 : 14),
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
       decoration: BoxDecoration(
         color: const Color(0xFF141311),
@@ -171,93 +251,34 @@ class _ProControlBarState extends State<ProControlBar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Top tab row: EV | ISO | SS | MF  +  AE / AF Lock pills
-          Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    _ProTabChip(
-                      key: const ValueKey('pro_tab_ev'),
-                      label: 'EV',
-                      value: widget.isManualExposure ? 'MAN' : _formatEv(evVal),
-                      isSelected: _activeTab == _ProTab.ev,
-                      isActive: evActive,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _activeTab = _ProTab.ev);
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                    _ProTabChip(
-                      key: const ValueKey('pro_tab_iso'),
-                      label: 'ISO',
-                      value: widget.isManualExposure
-                          ? widget.manualIso.round().toString()
-                          : 'AUTO',
-                      isSelected: _activeTab == _ProTab.iso,
-                      isActive: widget.isManualExposure,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _activeTab = _ProTab.iso);
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                    _ProTabChip(
-                      key: const ValueKey('pro_tab_shutter'),
-                      label: 'SS',
-                      value: widget.isManualExposure
-                          ? ProControlBar.formatShutter(widget.manualShutterSec)
-                          : 'AUTO',
-                      isSelected: _activeTab == _ProTab.shutter,
-                      isActive: widget.isManualExposure,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _activeTab = _ProTab.shutter);
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                    _ProTabChip(
-                      key: const ValueKey('pro_tab_focus'),
-                      label: 'MF',
-                      value: widget.isManualFocus
-                          ? ProControlBar.formatFocus(widget.manualFocusPosition)
-                          : 'AUTO',
-                      isSelected: _activeTab == _ProTab.focus,
-                      isActive: widget.isManualFocus,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _activeTab = _ProTab.focus);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              _ProLockPill(
-                key: const ValueKey('pro_ae_lock_button'),
-                label: 'AE',
-                isLocked: widget.isAeLocked,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  widget.onAeLockToggled();
-                },
-              ),
-              const SizedBox(width: 4),
-              _ProLockPill(
-                key: const ValueKey('pro_af_lock_button'),
-                label: 'AF',
-                isLocked: widget.isAfLocked,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  widget.onAfLockToggled();
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          // Active precision dial slider
-          _buildActiveSlider(context),
+          if (widget.compact) ...[
+            tabChipsRow,
+            const SizedBox(height: 5),
+            _buildActiveSlider(context),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                aeLock,
+                const SizedBox(width: 8),
+                afLock,
+              ],
+            ),
+          ] else ...[
+            // Top tab row: EV | ISO | SS | MF  +  AE / AF Lock pills
+            Row(
+              children: [
+                Expanded(child: tabChipsRow),
+                const SizedBox(width: 6),
+                aeLock,
+                const SizedBox(width: 4),
+                afLock,
+              ],
+            ),
+            const SizedBox(height: 5),
+            // Active precision dial slider
+            _buildActiveSlider(context),
+          ],
         ],
       ),
     );

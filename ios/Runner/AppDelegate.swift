@@ -606,14 +606,14 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
            let depthPath = depthPath,
            !depthPath.isEmpty,
            let depthBokeh = self.renderDepthMapBokeh(
+             sourceURL: sourceURL,
              image: image,
              depthPath: depthPath,
              sourceExtent: srcExt,
              cropRect: cropRect,
              outRect: outRect,
-             scaleRef: scaleRef,
-             bokehStrength: bokehStrength,
-             bokehStyle: bokehStyle,
+             apertureFNumber: apertureFNumber,
+             focalLengthMm: focalLengthMm,
              focusX: focusPointX,
              focusY: focusPointY
            ) {
@@ -1095,20 +1095,90 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     return small / max(1.0, full)
   }
 
-  /// Renders physically progressive, zero-halo 3-tier bokeh driven by real hardware
-  /// `AVDepthData` (`DisparityFloat32`, larger value = closer to camera).
+  /// Converts locked portraitUp normalized viewfinder tap coords (origin top-left)
+  /// into upright photo CoreImage normalized coords (origin bottom-left).
+  private func uprightCiFocusPoint(fx: Double, fy: Double) -> CGPoint {
+    let x = max(0.0, min(1.0, fx))
+    let y = max(0.0, min(1.0, fy))
+    switch lastPhysicalOrientation {
+    case .portraitUpsideDown:
+      return CGPoint(x: 1.0 - x, y: y)
+    case .landscapeLeft:
+      // Top of scene is screen right (x=1 -> ciY=1), left of scene is screen top (y=0 -> ciX=0).
+      return CGPoint(x: y, y: x)
+    case .landscapeRight:
+      // Top of scene is screen left (x=0 -> ciY=1), left of scene is screen bottom (y=1 -> ciX=0).
+      return CGPoint(x: 1.0 - y, y: 1.0 - x)
+    default:
+      return CGPoint(x: x, y: 1.0 - y)
+    }
+  }
+
+  /// Renders natural optical bokeh using Apple's native Portrait engine (`CIDepthBlurEffect`).
+  /// Tier 1 uses `CIContext.depthBlurEffectFilter(forImageURL:)` so embedded `AVDepthData`,
+  /// `AVCameraCalibrationData`, `AVPortraitEffectsMatte`, and hair/glasses semantic mattes
+  /// drive true per-pixel CoC and clean hair edges.
+  /// Tier 2 falls back to `CIDepthBlurEffect` fed by the sidecar `DisparityFloat32` buffer.
   private func renderDepthMapBokeh(
+    sourceURL: URL,
     image: CIImage,
     depthPath: String,
     sourceExtent: CGRect,
     cropRect: CGRect,
     outRect: CGRect,
-    scaleRef: CGFloat,
-    bokehStrength: Double,
-    bokehStyle: String,
+    apertureFNumber: Double,
+    focalLengthMm: Double,
     focusX: Double?,
     focusY: Double?
   ) -> CIImage? {
+    // Scale effective aperture gently by focal length (D = f / N) relative to 50mm.
+    let effectiveAperture = max(
+      1.4,
+      min(16.0, apertureFNumber * pow(50.0 / max(16.0, focalLengthMm), 0.35))
+    )
+
+    // Tier 1: Apple native Portrait Engine directly from HEIC auxiliary depth + mattes.
+    let urlOpts: [AnyHashable: Any] = [
+      CIImageOption.applyOrientationProperty: true,
+    ]
+    if let nativeFilter = photoGpuContext.depthBlurEffectFilter(
+      forImageURL: sourceURL,
+      options: urlOpts
+    ) {
+      if nativeFilter.inputKeys.contains("inputAperture") {
+        nativeFilter.setValue(NSNumber(value: effectiveAperture), forKey: "inputAperture")
+      }
+      if nativeFilter.inputKeys.contains("inputLumaNoiseScale") {
+        nativeFilter.setValue(NSNumber(value: 0.008), forKey: "inputLumaNoiseScale")
+      }
+      if let fx = focusX, let fy = focusY,
+         nativeFilter.inputKeys.contains("inputFocusRect") {
+        let ciPt = uprightCiFocusPoint(fx: fx, fy: fy)
+        let cropNormX = (cropRect.minX - sourceExtent.minX) / max(1.0, sourceExtent.width)
+        let cropNormY = (cropRect.minY - sourceExtent.minY) / max(1.0, sourceExtent.height)
+        let cropNormW = cropRect.width / max(1.0, sourceExtent.width)
+        let cropNormH = cropRect.height / max(1.0, sourceExtent.height)
+        let fullX = cropNormX + ciPt.x * cropNormW
+        let fullY = cropNormY + ciPt.y * cropNormH
+        let boxW = 0.14 * cropNormW
+        let boxH = 0.14 * cropNormH
+        let rx = max(0.0, min(1.0 - boxW, fullX - boxW * 0.5))
+        let ry = max(0.0, min(1.0 - boxH, fullY - boxH * 0.5))
+        nativeFilter.setValue(CIVector(x: rx, y: ry, z: boxW, w: boxH), forKey: "inputFocusRect")
+      }
+      if let rawOut = nativeFilter.outputImage {
+        let outExt = rawOut.extent
+        if abs(outExt.width - sourceExtent.width) <= 4.0 &&
+           abs(outExt.height - sourceExtent.height) <= 4.0 {
+          return rawOut
+            .cropped(to: cropRect)
+            .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+            .cropped(to: outRect)
+        }
+      }
+    }
+
+    // Tier 2: Direct CIDepthBlurEffect using the aligned sidecar DisparityFloat32 map.
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: depthPath)),
           data.count >= 8 else {
       return nil
@@ -1125,16 +1195,20 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
     }
 
     var disp = [Float](repeating: 0, count: dw * dh)
+    var validCount = 0
     data.withUnsafeBytes { raw in
       let floats = raw.baseAddress!.advanced(by: 8).assumingMemoryBound(to: Float.self)
       for i in 0..<(dw * dh) {
         let v = floats[i]
-        disp[i] = v.isFinite ? v : 0
+        if v.isFinite && v > 0.005 {
+          disp[i] = v
+          validCount += 1
+        }
       }
     }
+    guard validCount >= (dw * dh) / 12 else { return nil }
 
-    // Crop the depth grid identically to the photo's aspect-ratio crop.
-    // Note: in CIImage extent y=0 is bottom, while bitmapData row 0 is top.
+    // Crop the disparity map identically to the photo's aspect-ratio crop.
     let normX = Double((cropRect.minX - sourceExtent.minX) / max(1.0, sourceExtent.width))
     let normW = Double(cropRect.width / max(1.0, sourceExtent.width))
     let normH = Double(cropRect.height / max(1.0, sourceExtent.height))
@@ -1154,236 +1228,32 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
       }
     }
 
-    // Determine exact focus disparity from tapped point (or closest salient subject in central region).
-    var focusDisp: Float = 0
-    if let fx = focusX, let fy = focusY {
-      let px = max(0, min(cw - 1, Int(fx * Double(cw))))
-      let py = max(0, min(ch - 1, Int(fy * Double(ch))))
-      let halfW = max(2, Int(Double(cw) * 0.03))
-      let halfH = max(2, Int(Double(ch) * 0.03))
-      var samples: [Float] = []
-      for y in max(0, py - halfH)...min(ch - 1, py + halfH) {
-        for x in max(0, px - halfW)...min(cw - 1, px + halfW) {
-          let v = cropped[y * cw + x]
-          if v > 0.01 { samples.append(v) }
-        }
-      }
-      if !samples.isEmpty {
-        samples.sort()
-        focusDisp = samples[samples.count / 2]
-      }
-    }
-    if focusDisp <= 0.01 {
-      var samples: [Float] = []
-      let sx0 = Int(Double(cw) * 0.25)
-      let sx1 = Int(Double(cw) * 0.75)
-      let sy0 = Int(Double(ch) * 0.20)
-      let sy1 = Int(Double(ch) * 0.80)
-      for y in stride(from: sy0, to: sy1, by: 2) {
-        for x in stride(from: sx0, to: sx1, by: 2) {
-          let v = cropped[y * cw + x]
-          if v > 0.01 { samples.append(v) }
-        }
-      }
-      guard !samples.isEmpty else { return nil }
-      samples.sort()
-      // 75th percentile locks cleanly onto the close foreground portrait subject.
-      focusDisp = samples[min(samples.count - 1, Int(Double(samples.count) * 0.75))]
-    }
-
-    // Fill invalid/missing LiDAR/stereo disparity holes (0 / NaN on dark hair, glass, etc.)
-    // from nearest valid neighbor so foreground edges don't get punched into max blur.
-    var filled = cropped
-    for y in 0..<ch {
-      let row = y * cw
-      var lastValid: Float = 0
-      for x in 0..<cw {
-        let v = filled[row + x]
-        if v > 0.005 {
-          lastValid = v
-        } else if lastValid > 0.005 {
-          filled[row + x] = lastValid
-        }
-      }
-      lastValid = 0
-      for x in stride(from: cw - 1, through: 0, by: -1) {
-        let v = filled[row + x]
-        if v > 0.005 {
-          lastValid = v
-        } else if lastValid > 0.005 {
-          filled[row + x] = lastValid
-        }
-      }
-    }
-    for x in 0..<cw {
-      var lastValid: Float = 0
-      for y in 0..<ch {
-        let idx = y * cw + x
-        let v = filled[idx]
-        if v > 0.005 {
-          lastValid = v
-        } else if lastValid > 0.005 {
-          filled[idx] = lastValid
-        }
-      }
-      lastValid = 0
-      for y in stride(from: ch - 1, through: 0, by: -1) {
-        let idx = y * cw + x
-        let v = filled[idx]
-        if v > 0.005 {
-          lastValid = v
-        } else if lastValid > 0.005 {
-          filled[idx] = lastValid
-        }
-      }
-    }
-
-    // Build per-pixel Circle-of-Confusion (0 = sharp, 1 = deep background bokeh) from real disparity.
-    let dofSlab = Float(0.14 / max(0.35, bokehStrength))
-    let maxSpread: Float = 0.82
-    var cocBytes = [UInt8](repeating: 0, count: cw * ch)
-    for i in 0..<(cw * ch) {
-      let d = filled[i]
-      if d <= 0.005 {
-        cocBytes[i] = 0
-        continue
-      }
-      let diff = abs(d - focusDisp)
-      let t = max(0.0, min(1.0, (diff - dofSlab) / maxSpread))
-      let smooth = t * t * (3.0 - 2.0 * t)
-      cocBytes[i] = UInt8(max(0, min(255, Int((smooth * 255.0).rounded()))))
-    }
-
-    let cocData = Data(cocBytes)
-    let rawCocCI = CIImage(
-      bitmapData: cocData,
-      bytesPerRow: cw,
+    let dispData = cropped.withUnsafeBytes { Data($0) }
+    let dispCI = CIImage(
+      bitmapData: dispData,
+      bytesPerRow: cw * MemoryLayout<Float>.size,
       size: CGSize(width: cw, height: ch),
-      format: .R8,
+      format: .Rf,
       colorSpace: nil
     )
 
-    let outW = outRect.width
-    let outH = outRect.height
-    let downScale: CGFloat = 0.5
-    let smallW = max(96.0, (outW * downScale).rounded())
-    let smallH = max(96.0, (outH * downScale).rounded())
-    let smallRect = CGRect(x: 0, y: 0, width: smallW, height: smallH)
-    let sx = smallScaleX(smallW, outW)
-    let sy = smallScaleX(smallH, outH)
-
-    let smallImage = image
-      .clampedToExtent()
-      .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
-      .cropped(to: smallRect)
-
-    // Smoothly upscale CoC map to both 0.5x (for zero-halo masking) and full resolution (for blending).
-    let cocSmall = rawCocCI
-      .clampedToExtent()
-      .transformed(by: CGAffineTransform(scaleX: smallW / CGFloat(cw), y: smallH / CGFloat(ch)))
-      .cropped(to: smallRect)
-      .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(1.2, 2.0 * Double(scaleRef) * Double(downScale))])
-      .cropped(to: smallRect)
-
-    func cocAlphaMask(start: Double, width: Double, source: CIImage, rect: CGRect) -> CIImage {
-      let invW = 1.0 / max(0.05, width)
-      let bias = -start * invW
-      var m = source
-      if let mat = CIFilter(name: "CIColorMatrix") {
-        mat.setValue(source, forKey: kCIInputImageKey)
-        mat.setValue(CIVector(x: invW, y: 0, z: 0, w: 0), forKey: "inputRVector")
-        mat.setValue(CIVector(x: invW, y: 0, z: 0, w: 0), forKey: "inputGVector")
-        mat.setValue(CIVector(x: invW, y: 0, z: 0, w: 0), forKey: "inputBVector")
-        mat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
-        mat.setValue(CIVector(x: bias, y: bias, z: bias, w: 0), forKey: "inputBiasVector")
-        m = mat.outputImage?.cropped(to: rect) ?? source
-      }
-      if let clamp = CIFilter(name: "CIColorClamp") {
-        clamp.setValue(m, forKey: kCIInputImageKey)
-        clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputMinComponents")
-        clamp.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
-        m = clamp.outputImage?.cropped(to: rect) ?? m
-      }
-      return m
+    guard let filter = CIFilter(name: "CIDepthBlurEffect") else { return nil }
+    filter.setValue(image, forKey: kCIInputImageKey)
+    filter.setValue(dispCI, forKey: "inputDisparityImage")
+    filter.setValue(NSNumber(value: effectiveAperture), forKey: "inputAperture")
+    filter.setValue(NSNumber(value: 1.0), forKey: "inputScaleFactor")
+    if filter.inputKeys.contains("inputLumaNoiseScale") {
+      filter.setValue(NSNumber(value: 0.008), forKey: "inputLumaNoiseScale")
     }
-
-    let clearImg = CIImage(color: .clear).cropped(to: smallRect)
-    func zeroHaloLayer(minCoc: Double, radius: Double, useDiscStyle: Bool) -> CIImage {
-      var bgWeight = cocAlphaMask(start: minCoc, width: 0.14, source: cocSmall, rect: smallRect)
-      if let erode = CIFilter(name: "CIMorphologyMinimum") {
-        erode.setValue(bgWeight.clampedToExtent(), forKey: kCIInputImageKey)
-        erode.setValue(max(1.0, 1.5 * Double(scaleRef) * Double(downScale)), forKey: kCIInputRadiusKey)
-        bgWeight = erode.outputImage?.cropped(to: smallRect) ?? bgWeight
-      }
-      var masked = smallImage
-      if let cut = CIFilter(name: "CIBlendWithMask") {
-        cut.setValue(smallImage, forKey: kCIInputImageKey)
-        cut.setValue(clearImg, forKey: kCIInputBackgroundImageKey)
-        cut.setValue(bgWeight, forKey: kCIInputMaskImageKey)
-        masked = cut.outputImage?.cropped(to: smallRect) ?? smallImage
-      }
-      func clean(_ img: CIImage?) -> CIImage? {
-        guard let raw = img?.cropped(to: smallRect) else { return nil }
-        return raw.unpremultiplyingAlpha().settingAlphaOne(in: smallRect)
-      }
-      var gaussOut: CIImage?
-      if let g = CIFilter(name: "CIGaussianBlur") {
-        g.setValue(masked.clampedToExtent(), forKey: kCIInputImageKey)
-        g.setValue(radius, forKey: kCIInputRadiusKey)
-        gaussOut = clean(g.outputImage)
-      }
-      if useDiscStyle, (bokehStyle == "heptagonal" || bokehStyle == "zeiss_disc"),
-         let disc = CIFilter(name: "CIDiscBlur") {
-        disc.setValue(masked.clampedToExtent(), forKey: kCIInputImageKey)
-        disc.setValue(radius * 0.90, forKey: kCIInputRadiusKey)
-        if let dOut = clean(disc.outputImage),
-           let gOut = gaussOut,
-           let mix = CIFilter(name: "CIColorMatrix") {
-          let discAlpha: CGFloat = bokehStyle == "heptagonal" ? 0.55 : 0.35
-          mix.setValue(dOut, forKey: kCIInputImageKey)
-          mix.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
-          mix.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
-          mix.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
-          mix.setValue(CIVector(x: 0, y: 0, z: 0, w: discAlpha), forKey: "inputAVector")
-          return (mix.outputImage ?? dOut).composited(over: gOut).cropped(to: smallRect)
-        }
-      }
-      return gaussOut ?? smallImage
+    if let fx = focusX, let fy = focusY {
+      let ciPt = uprightCiFocusPoint(fx: fx, fy: fy)
+      let boxW: CGFloat = 0.14
+      let boxH: CGFloat = 0.14
+      let rx = max(0.0, min(1.0 - boxW, ciPt.x - boxW * 0.5))
+      let ry = max(0.0, min(1.0 - boxH, ciPt.y - boxH * 0.5))
+      filter.setValue(CIVector(x: rx, y: ry, z: boxW, w: boxH), forKey: "inputFocusRect")
     }
-
-    // 3 progressive depth tiers: near (0.42x), mid (0.72x), far (1.0x) matching 22px @50mm f/1.4.
-    let farRadius = max(1.4, bokehStrength * 22.0 * Double(scaleRef) * Double(downScale))
-    let nearLayer = zeroHaloLayer(minCoc: 0.08, radius: max(1.0, farRadius * 0.42), useDiscStyle: false)
-    let midLayer = zeroHaloLayer(minCoc: 0.28, radius: max(1.2, farRadius * 0.72), useDiscStyle: false)
-    let farLayer = zeroHaloLayer(minCoc: 0.52, radius: farRadius, useDiscStyle: true)
-
-    func upscale(_ img: CIImage) -> CIImage {
-      img
-        .clampedToExtent()
-        .transformed(by: CGAffineTransform(scaleX: outW / smallW, y: outH / smallH))
-        .cropped(to: outRect)
-    }
-
-    let cocFull = rawCocCI
-      .clampedToExtent()
-      .transformed(by: CGAffineTransform(scaleX: outW / CGFloat(cw), y: outH / CGFloat(ch)))
-      .cropped(to: outRect)
-      .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(1.0, 1.4 * Double(scaleRef))])
-      .cropped(to: outRect)
-
-    func blend(fg: CIImage, bg: CIImage, mask: CIImage) -> CIImage {
-      guard let f = CIFilter(name: "CIBlendWithMask") else { return bg }
-      f.setValue(fg, forKey: kCIInputImageKey)
-      f.setValue(bg, forKey: kCIInputBackgroundImageKey)
-      f.setValue(mask, forKey: kCIInputMaskImageKey)
-      return f.outputImage?.cropped(to: outRect) ?? bg
-    }
-
-    var out = image
-    out = blend(fg: upscale(nearLayer), bg: out, mask: cocAlphaMask(start: 0.06, width: 0.30, source: cocFull, rect: outRect))
-    out = blend(fg: upscale(midLayer), bg: out, mask: cocAlphaMask(start: 0.30, width: 0.32, source: cocFull, rect: outRect))
-    out = blend(fg: upscale(farLayer), bg: out, mask: cocAlphaMask(start: 0.56, width: 0.34, source: cocFull, rect: outRect))
-    return out
+    return filter.outputImage?.cropped(to: outRect)
   }
 
   private func maskCoverageRatio(_ buffer: CVPixelBuffer) -> Double? {
@@ -3160,18 +3030,11 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
         if let fx = focusX, let fy = focusY {
           let ux = max(0.0, min(1.0, fx))
           let uy = max(0.0, min(1.0, fy))
-          let angle = Int(self.currentVideoRotationAngle())
-          let sensorPoint: CGPoint
-          switch (angle, isFront) {
-          case (270, false): sensorPoint = CGPoint(x: 1.0 - uy, y: ux)
-          case (270, true):  sensorPoint = CGPoint(x: 1.0 - uy, y: 1.0 - ux)
-          case (0, false):   sensorPoint = CGPoint(x: ux, y: uy)
-          case (0, true):    sensorPoint = CGPoint(x: 1.0 - ux, y: uy)
-          case (180, false): sensorPoint = CGPoint(x: 1.0 - ux, y: 1.0 - uy)
-          case (180, true):  sensorPoint = CGPoint(x: ux, y: 1.0 - uy)
-          case (_, true):    sensorPoint = CGPoint(x: uy, y: ux)
-          default:           sensorPoint = CGPoint(x: uy, y: 1.0 - ux)
-          }
+          // Viewfinder stays locked in portraitUp, so physical sensor orientation is fixed
+          // regardless of how the user rotates the device.
+          let sensorPoint = isFront
+            ? CGPoint(x: uy, y: ux)
+            : CGPoint(x: uy, y: 1.0 - ux)
           if device.isFocusPointOfInterestSupported {
             device.focusPointOfInterest = sensorPoint
             if device.isFocusModeSupported(.autoFocus) {
@@ -3196,6 +3059,17 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
 
       if output.isDepthDataDeliverySupported {
         output.isDepthDataDeliveryEnabled = true
+        if output.isPortraitEffectsMatteDeliverySupported {
+          output.isPortraitEffectsMatteDeliveryEnabled = true
+        }
+        if #available(iOS 13.0, *) {
+          let wantedMattes = output.availableSemanticSegmentationMatteTypes.filter {
+            $0 == .hair || $0 == .glasses || $0 == .skin
+          }
+          if !wantedMattes.isEmpty {
+            output.enabledSemanticSegmentationMatteTypes = wantedMattes
+          }
+        }
       } else {
         captureSession.commitConfiguration()
         DispatchQueue.main.async {
@@ -3251,6 +3125,12 @@ private final class DepthPhotoCapturer: NSObject, AVCapturePhotoCaptureDelegate 
         settings.isDepthDataDeliveryEnabled = true
         settings.embedsDepthDataInPhoto = true
         settings.isDepthDataFiltered = true
+        if activeOutput.isPortraitEffectsMatteDeliveryEnabled {
+          settings.embedsPortraitEffectsMatteInPhoto = true
+        }
+        if #available(iOS 13.0, *), !activeOutput.enabledSemanticSegmentationMatteTypes.isEmpty {
+          settings.enabledSemanticSegmentationMatteTypes = activeOutput.enabledSemanticSegmentationMatteTypes
+        }
 
         let desiredFlash: AVCaptureDevice.FlashMode = {
           switch flashModeRaw {
