@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:equatable/equatable.dart';
 
 import '../models/camera_lens.dart';
+import '../models/captured_photo.dart';
 import '../models/film_stock.dart';
 import '../models/video_settings.dart';
 import '../models/vintage_camera.dart';
@@ -202,4 +203,26 @@ final class ViewfinderFocusUnlocked extends CameraEvent {
 
   @override
   List<Object?> get props => [refocusPoint];
+}
+
+final class PhotoSavedInBackground extends CameraEvent {
+  const PhotoSavedInBackground({
+    required this.photo,
+    required this.previousFilePath,
+  });
+
+  final CapturedPhoto photo;
+  final String? previousFilePath;
+
+  @override
+  List<Object?> get props => [photo, previousFilePath];
+}
+
+final class PhotoProcessingFailedInBackground extends CameraEvent {
+  const PhotoProcessingFailedInBackground(this.message);
+
+  final String message;
+
+  @override
+  List<Object?> get props => [message];
 }

@@ -30,6 +30,20 @@ class ImageProcessor {
   static const int _jpegQuality = 95;
   static const int _lutSize = 17;
 
+  static FilterConfig? _cachedLutFilter;
+  static Uint8List? _cachedLutBytes;
+
+  static Uint8List _getOrBuildColorCubeBytes(FilterConfig filter) {
+    final cached = _cachedLutBytes;
+    if (cached != null && _cachedLutFilter == filter) {
+      return cached;
+    }
+    final built = buildColorCubeRgba(filter).buffer.asUint8List();
+    _cachedLutFilter = filter;
+    _cachedLutBytes = built;
+    return built;
+  }
+
   Future<String> processFile({
     required String sourcePath,
     required FilterConfig filter,
@@ -51,13 +65,13 @@ class ImageProcessor {
         final year = (capturedAt.year % 100).toString().padLeft(2, '0');
         final month = capturedAt.month.toString().padLeft(2, '0');
         final day = capturedAt.day.toString().padLeft(2, '0');
-        final cubeRgba = buildColorCubeRgba(filter);
+        final cubeBytes = _getOrBuildColorCubeBytes(filter);
         final rendered = await _nativeChannel.invokeMapMethod<String, dynamic>(
           'renderVintagePhoto',
           <String, Object>{
             'sourcePath': sourcePath,
             'outputPath': outputPath,
-            'lutData': cubeRgba.buffer.asUint8List(),
+            'lutData': cubeBytes,
             'lutSize': _lutSize,
             'quality': _jpegQuality / 100.0,
             'portraitAspectRatio': filter.portraitAspectRatio,

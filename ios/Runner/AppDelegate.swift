@@ -711,10 +711,11 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
             return gaussOut ?? smallImage
           }
 
-          // Optical vintage blur scale (22px at 50mm f/1.4 @1080p ref) rendered at 0.5x for silky depth.
-          let smallRadius = max(1.2, bokehStrength * 22.0 * Double(scaleRef) * Double(downScale))
+          // Calibrated vintage optical blur scale (14px at 50mm f/1.4 @1080p ref) rendered at 0.5x
+          // for natural creamy depth without sticker-cutout mush.
+          let smallRadius = max(1.0, bokehStrength * 14.0 * Double(scaleRef) * Double(downScale))
           let farBg = normalizedBgBlur(radius: smallRadius, style: bokehStyle)
-          let nearBg = normalizedBgBlur(radius: max(0.9, smallRadius * 0.52), style: "smooth")
+          let nearBg = normalizedBgBlur(radius: max(0.8, smallRadius * 0.44), style: "smooth")
 
           // Tight optical depth roll-off hugging the subject edge (avoids muddy half-blurred desk objects).
           var bgSmall = farBg

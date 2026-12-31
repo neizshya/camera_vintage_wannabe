@@ -262,8 +262,10 @@ void main() {
       build: () => buildBloc(fixedNow: DateTime(2026, 12, 17, 18, 45)),
       seed: () => CameraState.initial().copyWith(status: CameraStatus.ready),
       act: (bloc) => bloc.add(const PhotoCaptured()),
+      wait: const Duration(milliseconds: 50),
       expect: () => [
         CameraState.initial().copyWith(status: CameraStatus.capturing),
+        CameraState.initial().copyWith(status: CameraStatus.ready),
         CameraState.initial().copyWith(
           status: CameraStatus.saved,
           shotCount: 1,
@@ -325,6 +327,7 @@ void main() {
         manualFocusPosition: 0.35,
       ),
       act: (bloc) => bloc.add(const PhotoCaptured()),
+      wait: const Duration(milliseconds: 50),
       verify: (_) {
         verify(
           () => imageProcessor.processFile(

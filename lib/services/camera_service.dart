@@ -179,6 +179,19 @@ class CameraService {
         // Ignore if device refuses capture orientation lock.
       }
     }
+    // Enable hardware Zero Shutter Lag (iOS + Android) in photo mode so capture
+    // reads from the live frame ring buffer while keeping full ResolutionPreset.max.
+    if (!enableAudio) {
+      try {
+        if (await nextController.isZeroShutterLagSupported()) {
+          await nextController.setZeroShutterLagEnabled(true);
+        }
+      } on CameraException {
+        // Best-effort: skip silently on devices/lenses without ZSL support.
+      } on MissingPluginException {
+        // Ignore in tests or unsupported platforms.
+      }
+    }
   }
 
   Future<void> switchCamera({

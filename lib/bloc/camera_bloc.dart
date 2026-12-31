@@ -53,6 +53,8 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     on<ManualShutterChanged>(_onManualShutterChanged);
     on<ManualExposureReset>(_onManualExposureReset);
     on<PhotoCaptured>(_onPhotoCaptured);
+    on<PhotoSavedInBackground>(_onPhotoSavedInBackground);
+    on<PhotoProcessingFailedInBackground>(_onPhotoProcessingFailedInBackground);
     on<VideoRecordingToggled>(_onVideoRecordingToggled);
     on<GalleryOpened>(_onGalleryOpened);
     on<GalleryRefreshed>(_onGalleryRefreshed);
@@ -81,6 +83,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
   int _focusRequestId = 0;
   Offset? _lastFocusPoint;
   String _videoStartOrientation = 'portraitUp';
+  Future<void> _pendingPhotoQueue = Future<void>.value();
 
   CameraController? get cameraController => _cameraService.controller;
 
@@ -910,176 +913,126 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (!state.canCapture || !_cameraService.isInitialized) return;
 
     emit(state.copyWith(status: CameraStatus.capturing, clearError: true));
-    String? rawPath;
-    String? depthPath;
-    bool usedDepthCapturer = false;
-    Future<void>? restorePreviewFuture;
+    final capturedAt = _clock();
+    final filter = state.activeFilter;
+    final camera = state.selectedCamera;
+    final lens = state.selectedLens;
+    final film = state.selectedFilm;
+    final savedEv = state.isManualExposure ? 0.0 : state.exposureOffset;
+    final savedManualExp = state.isManualExposure;
+    final savedManualIso = state.manualIso;
+    final savedManualShutter = state.manualShutterSec;
+    final disableApertureBokeh = state.isManualFocus;
+    final focusPoint = _lastFocusPoint;
     final previousPath = state.lastCapturedPhoto?.filePath;
+
+    String rawPath;
     try {
-      final capturedAt = _clock();
-      final savedZoom = state.selectedLens.zoomLevel;
-      final savedFlash = state.flashMode;
-      final savedEv = state.isManualExposure ? 0.0 : state.exposureOffset;
-      final savedFocus = _lastFocusPoint;
-      final savedResolution = _resolutionForState(state);
-      final savedAeLocked = state.isAeLocked;
-      final savedAfLocked = state.isAfLocked;
-      final savedManualExp = state.isManualExposure;
-      final savedManualIso = state.manualIso;
-      final savedManualShutter = state.manualShutterSec;
-
-      Future<void> restoreCameraControls() async {
-        if (savedManualExp && state.supportsManualExposure) {
-          await _cameraService.setManualExposure(
-            iso: savedManualIso.clamp(state.minIso, state.maxIso),
-            durationSec: savedManualShutter
-                .clamp(state.minShutterSec, state.maxShutterSec),
-          );
-        } else if (savedEv.abs() >= 0.01) {
-          await _cameraService.setExposureOffset(savedEv);
-        }
-        if (savedAeLocked) {
-          await _cameraService.setExposureLocked(true);
-        }
-        if (savedAfLocked) {
-          await _cameraService.setFocusLocked(true);
-        }
-      }
-
-      // Skip hardware depth capture when Manual Focus (MF) or Manual Exposure (ISO/SS)
-      // is active so real sensor optics & manual exposure stay 100% faithful to EXIF.
-      final shouldUseHardwareDepth = Platform.isIOS &&
-          !state.isVideoMode &&
-          !state.isManualFocus &&
-          !state.isManualExposure &&
-          state.activeFilter.apertureFNumber < 7.5 &&
-          await _cameraService.hasDepthCamera();
-
-      if (shouldUseHardwareDepth) {
-        await _cameraService.dispose();
-        final depthResult = await _cameraService.captureDepthPhoto(
-          zoom: savedZoom,
-          flashMode: savedFlash,
-          exposureOffset: savedEv,
-          focusPoint: savedFocus,
-        );
-
-        // Immediately restore live preview in parallel with GPU bokeh rendering.
-        restorePreviewFuture = _cameraService.initialize(
-          initialZoom: savedZoom,
-          initialFlashMode: savedFlash,
-          enableAudio: false,
-          resolutionPreset: savedResolution,
-        );
-
-        if (depthResult != null) {
-          rawPath = depthResult.sourcePath;
-          depthPath = depthResult.depthPath;
-          usedDepthCapturer = true;
-        } else {
-          await restorePreviewFuture;
-          restorePreviewFuture = null;
-          if (isClosed) return;
-          await restoreCameraControls();
-          rawPath = await _cameraService.takePicture();
-        }
-      } else {
-        rawPath = await _cameraService.takePicture();
-      }
-
-      final renderedPath = await _imageProcessor.processFile(
-        sourcePath: rawPath,
-        filter: state.activeFilter,
-        capturedAt: capturedAt,
-        disableApertureBokeh: state.isManualFocus,
-        depthPath: depthPath,
-        focusPointX: _lastFocusPoint?.dx,
-        focusPointY: _lastFocusPoint?.dy,
-        applyPhysicalOrientation:
-            (Platform.isIOS || Platform.isAndroid) && !usedDepthCapturer,
-      );
-      await _metadataService.writePhotoMetadata(
-        filePath: renderedPath,
-        rawSourcePath: rawPath,
-        camera: state.selectedCamera,
-        lens: state.selectedLens,
-        film: state.selectedFilm,
-        capturedAt: capturedAt,
-        exposureBias: savedEv,
-        manualIso: savedManualExp ? savedManualIso.round() : null,
-        manualShutterSec: savedManualExp ? savedManualShutter : null,
-      );
-      await _galleryService.saveImage(renderedPath);
-      _tryDeleteFile(rawPath);
-      if (depthPath != null) _tryDeleteFile(depthPath);
-      if (previousPath != null && previousPath != renderedPath) {
-        _tryDeleteFile(previousPath);
-      }
-
-      if (restorePreviewFuture != null) {
-        await restorePreviewFuture;
-        if (isClosed) return;
-        await restoreCameraControls();
-      }
-
-      if (isClosed) return;
-      final photo = CapturedPhoto(
-        filePath: renderedPath,
-        cameraName: state.selectedCamera.name,
-        lensName: state.selectedLens.name,
-        filmName: state.selectedFilm.name,
-        capturedAt: capturedAt,
-        savedToGallery: true,
-        isVideo: false,
-      );
-
-      emit(
-        state.copyWith(
-          status: CameraStatus.saved,
-          lastCapturedPhoto: photo,
-          shotCount: state.shotCount + 1,
-          clearError: true,
-        ),
-      );
-      // Refresh the 60-item system gallery strip asynchronously so the shutter
-      // unlocks immediately after saving.
-      add(const GalleryRefreshed());
+      // Capture directly on the live AVCaptureSession / CameraX session with zero
+      // session teardown or AF/AE reset so shutter feels instant like native Camera.
+      rawPath = await _cameraService.takePicture();
     } catch (e) {
-      if (restorePreviewFuture != null) {
-        try {
-          await restorePreviewFuture;
-          if (!isClosed) {
-            if (state.isManualExposure && state.supportsManualExposure) {
-              await _cameraService.setManualExposure(
-                iso: state.manualIso.clamp(state.minIso, state.maxIso),
-                durationSec: state.manualShutterSec
-                    .clamp(state.minShutterSec, state.maxShutterSec),
-              );
-            } else if (!state.isManualExposure &&
-                state.exposureOffset.abs() >= 0.01) {
-              await _cameraService.setExposureOffset(state.exposureOffset);
-            }
-            if (state.isAeLocked) {
-              await _cameraService.setExposureLocked(true);
-            }
-            if (state.isAfLocked) {
-              await _cameraService.setFocusLocked(true);
-            }
-          }
-        } catch (_) {}
-      }
-      if (rawPath != null) _tryDeleteFile(rawPath);
-      if (depthPath != null) _tryDeleteFile(depthPath);
       if (isClosed) return;
       emit(
         state.copyWith(
           status: _cameraService.isInitialized
               ? CameraStatus.ready
               : CameraStatus.error,
-          errorMessage: 'Gagal memproses atau menyimpan foto: $e',
+          errorMessage: 'Gagal mengambil foto: $e',
         ),
       );
+      return;
     }
+
+    if (isClosed) {
+      _tryDeleteFile(rawPath);
+      return;
+    }
+
+    // Unlock shutter & viewfinder immediately while bokeh/LUT/EXIF/save runs in background.
+    emit(state.copyWith(status: CameraStatus.ready, clearError: true));
+
+    _pendingPhotoQueue = _pendingPhotoQueue.then((_) async {
+      try {
+        final renderedPath = await _imageProcessor.processFile(
+          sourcePath: rawPath,
+          filter: filter,
+          capturedAt: capturedAt,
+          disableApertureBokeh: disableApertureBokeh,
+          focusPointX: focusPoint?.dx,
+          focusPointY: focusPoint?.dy,
+          applyPhysicalOrientation: Platform.isIOS || Platform.isAndroid,
+        );
+        await _metadataService.writePhotoMetadata(
+          filePath: renderedPath,
+          rawSourcePath: rawPath,
+          camera: camera,
+          lens: lens,
+          film: film,
+          capturedAt: capturedAt,
+          exposureBias: savedEv,
+          manualIso: savedManualExp ? savedManualIso.round() : null,
+          manualShutterSec: savedManualExp ? savedManualShutter : null,
+        );
+        await _galleryService.saveImage(renderedPath);
+        _tryDeleteFile(rawPath);
+
+        if (isClosed) return;
+        final photo = CapturedPhoto(
+          filePath: renderedPath,
+          cameraName: camera.name,
+          lensName: lens.name,
+          filmName: film.name,
+          capturedAt: capturedAt,
+          savedToGallery: true,
+          isVideo: false,
+        );
+        add(
+          PhotoSavedInBackground(
+            photo: photo,
+            previousFilePath: previousPath,
+          ),
+        );
+      } catch (e) {
+        _tryDeleteFile(rawPath);
+        if (isClosed) return;
+        add(
+          PhotoProcessingFailedInBackground(
+            'Gagal memproses atau menyimpan foto: $e',
+          ),
+        );
+      }
+    });
+  }
+
+  void _onPhotoSavedInBackground(
+    PhotoSavedInBackground event,
+    Emitter<CameraState> emit,
+  ) {
+    final prev = event.previousFilePath;
+    if (prev != null && prev != event.photo.filePath) {
+      _tryDeleteFile(prev);
+    }
+    final nextStatus =
+        (state.isRecording || state.status == CameraStatus.processingVideo || state.status == CameraStatus.capturing)
+            ? state.status
+            : CameraStatus.saved;
+    emit(
+      state.copyWith(
+        status: nextStatus,
+        lastCapturedPhoto: event.photo,
+        shotCount: state.shotCount + 1,
+        clearError: true,
+      ),
+    );
+    add(const GalleryRefreshed());
+  }
+
+  void _onPhotoProcessingFailedInBackground(
+    PhotoProcessingFailedInBackground event,
+    Emitter<CameraState> emit,
+  ) {
+    emit(state.copyWith(errorMessage: event.message));
   }
 
   Future<void> _onVideoRecordingToggled(
