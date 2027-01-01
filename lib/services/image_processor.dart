@@ -53,6 +53,7 @@ class ImageProcessor {
     double? focusPointX,
     double? focusPointY,
     bool applyPhysicalOrientation = false,
+    String? captureOrientation,
   }) async {
     final tempDir = await getTemporaryDirectory();
     final timestamp = capturedAt.millisecondsSinceEpoch;
@@ -110,6 +111,7 @@ class ImageProcessor {
             'focusPointX': ?focusPointX,
             'focusPointY': ?focusPointY,
             'applyPhysicalOrientation': applyPhysicalOrientation,
+            'captureOrientation': ?captureOrientation,
             'capturedAtMillis': capturedAt.millisecondsSinceEpoch,
           },
         );
@@ -139,6 +141,7 @@ class ImageProcessor {
           'bokehStyle': filter.bokehStyle,
           'disableApertureBokeh': disableApertureBokeh,
           'applyPhysicalOrientation': applyPhysicalOrientation,
+          'captureOrientation': ?captureOrientation,
         },
       );
 

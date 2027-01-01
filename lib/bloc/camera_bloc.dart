@@ -927,7 +927,11 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     final previousPath = state.lastCapturedPhoto?.filePath;
 
     String rawPath;
+    String captureOrientation = 'portraitUp';
     try {
+      if (Platform.isIOS || Platform.isAndroid) {
+        captureOrientation = await _cameraService.getDeviceOrientation();
+      }
       // Capture directly on the live AVCaptureSession / CameraX session with zero
       // session teardown or AF/AE reset so shutter feels instant like native Camera.
       rawPath = await _cameraService.takePicture();
@@ -962,6 +966,7 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
           focusPointX: focusPoint?.dx,
           focusPointY: focusPoint?.dy,
           applyPhysicalOrientation: Platform.isIOS || Platform.isAndroid,
+          captureOrientation: captureOrientation,
         );
         await _metadataService.writePhotoMetadata(
           filePath: renderedPath,
@@ -1013,10 +1018,9 @@ class CameraBloc extends Bloc<CameraEvent, CameraState> {
     if (prev != null && prev != event.photo.filePath) {
       _tryDeleteFile(prev);
     }
-    final nextStatus =
-        (state.isRecording || state.status == CameraStatus.processingVideo || state.status == CameraStatus.capturing)
-            ? state.status
-            : CameraStatus.saved;
+    // Only transition to `saved` when idle (`ready`/`saved`) so background completion
+    // never clobbers `loading`, `unavailable`, `error`, `capturing`, or `recording`.
+    final nextStatus = state.canCapture ? CameraStatus.saved : state.status;
     emit(
       state.copyWith(
         status: nextStatus,

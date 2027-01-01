@@ -474,7 +474,12 @@ private final class PhotoMetadataHandler: NSObject, CLLocationManagerDelegate, F
         // rotate saved photos upright using the real physical sensor orientation.
         let applyPhysicalOrientation = (args["applyPhysicalOrientation"] as? Bool) ?? false
         if applyPhysicalOrientation {
-          let orient = self.cgOrientation(forDevice: self.lastPhysicalOrientation)
+          let orient: CGImagePropertyOrientation
+          if let capturedName = args["captureOrientation"] as? String, !capturedName.isEmpty {
+            orient = self.cgOrientation(forName: capturedName)
+          } else {
+            orient = self.cgOrientation(forDevice: self.lastPhysicalOrientation)
+          }
           if orient != .up {
             rawImage = rawImage.oriented(orient)
           }

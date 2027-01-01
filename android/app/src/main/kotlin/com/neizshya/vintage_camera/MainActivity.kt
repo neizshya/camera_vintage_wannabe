@@ -218,6 +218,7 @@ class MainActivity : FlutterActivity() {
                 val bokehStyle = (args?.get("bokehStyle") as? String) ?: "smooth"
                 val disableApertureBokeh = (args?.get("disableApertureBokeh") as? Boolean) ?: false
                 val applyPhysicalOrientation = (args?.get("applyPhysicalOrientation") as? Boolean) ?: false
+                val captureOrientation = args?.get("captureOrientation") as? String
                 if (sourcePath.isNullOrEmpty() || outputRawPath.isNullOrEmpty()) {
                     result.error("INVALID_ARGS", "Missing decode paths", null)
                     return
@@ -232,7 +233,8 @@ class MainActivity : FlutterActivity() {
                             focalLengthMm,
                             bokehStyle,
                             disableApertureBokeh,
-                            applyPhysicalOrientation
+                            applyPhysicalOrientation,
+                            captureOrientation
                         )
                         mainHandler.post { result.success(dims) }
                     } catch (e: Exception) {
@@ -697,7 +699,8 @@ class MainActivity : FlutterActivity() {
         focalLengthMm: Double = 35.0,
         bokehStyle: String = "smooth",
         disableApertureBokeh: Boolean = false,
-        applyPhysicalOrientation: Boolean = false
+        applyPhysicalOrientation: Boolean = false,
+        captureOrientation: String? = null
     ): Map<String, Int> {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourcePath, bounds)
@@ -761,7 +764,12 @@ class MainActivity : FlutterActivity() {
         // When preview capture is locked at portraitUp (so only UI chrome rotates),
         // rotate saved photos upright using the physical orientation sensor reading.
         if (applyPhysicalOrientation) {
-            val physicalDeg = when (lastPhysicalOrientation) {
+            val effectiveOrientation = if (!captureOrientation.isNullOrEmpty()) {
+                captureOrientation
+            } else {
+                lastPhysicalOrientation
+            }
+            val physicalDeg = when (effectiveOrientation) {
                 "landscapeLeft" -> 270f
                 "landscapeRight" -> 90f
                 "portraitDown" -> 180f

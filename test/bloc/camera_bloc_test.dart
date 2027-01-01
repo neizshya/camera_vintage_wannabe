@@ -253,6 +253,7 @@ void main() {
             focusPointX: any(named: 'focusPointX'),
             focusPointY: any(named: 'focusPointY'),
             applyPhysicalOrientation: any(named: 'applyPhysicalOrientation'),
+            captureOrientation: any(named: 'captureOrientation'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_1.jpg');
         when(
@@ -313,6 +314,7 @@ void main() {
             focusPointX: any(named: 'focusPointX'),
             focusPointY: any(named: 'focusPointY'),
             applyPhysicalOrientation: any(named: 'applyPhysicalOrientation'),
+            captureOrientation: any(named: 'captureOrientation'),
           ),
         ).thenAnswer((_) async => '/tmp/vintage_mf.jpg');
         when(
@@ -339,6 +341,7 @@ void main() {
             focusPointX: any(named: 'focusPointX'),
             focusPointY: any(named: 'focusPointY'),
             applyPhysicalOrientation: any(named: 'applyPhysicalOrientation'),
+            captureOrientation: any(named: 'captureOrientation'),
           ),
         ).called(1);
       },

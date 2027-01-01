@@ -11,6 +11,7 @@ import '../../bloc/camera_bloc.dart';
 import '../../bloc/camera_event.dart';
 import '../../bloc/camera_state.dart';
 import '../../data/camera_guide_data.dart';
+import '../../data/vintage_presets.dart';
 import '../../models/video_settings.dart';
 import '../theme/camera_theme.dart';
 import '../widgets/camera_guide_sheet.dart';
@@ -115,14 +116,17 @@ class _CameraScreenState extends State<CameraScreen>
                 state.lastCapturedPhoto != null &&
                 state.errorMessage == null) {
               HapticFeedback.mediumImpact();
-              final isVideo = state.lastCapturedPhoto!.isVideo;
-              if (!isVideo && state.selectedCamera.hasPolaroidFrame) {
-                _triggerPolaroidDevelop(state.lastCapturedPhoto!.filePath);
+              final savedPhoto = state.lastCapturedPhoto!;
+              final isVideo = savedPhoto.isVideo;
+              final isPolaroid =
+                  savedPhoto.cameraName == VintagePresets.polaroid600.name;
+              if (!isVideo && isPolaroid) {
+                _triggerPolaroidDevelop(savedPhoto.filePath);
               }
               _showSavedBanner(
                 isVideo
                     ? 'VIDEO ${state.videoResolution.label} ${state.videoFps.label}FPS TERSIMPAN'
-                    : 'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${state.selectedFilm.name} TERSIMPAN',
+                    : 'EXP ${state.shotCount.toString().padLeft(2, '0')} • ${savedPhoto.filmName} TERSIMPAN',
               );
             } else if (state.errorMessage != null) {
               final messenger = ScaffoldMessenger.of(context);

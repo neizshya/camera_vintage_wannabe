@@ -186,10 +186,9 @@ class CameraService {
         if (await nextController.isZeroShutterLagSupported()) {
           await nextController.setZeroShutterLagEnabled(true);
         }
-      } on CameraException {
-        // Best-effort: skip silently on devices/lenses without ZSL support.
-      } on MissingPluginException {
-        // Ignore in tests or unsupported platforms.
+      } catch (_) {
+        // Best-effort: skip silently on devices/platforms without ZSL support
+        // (including CameraException, MissingPluginException, UnimplementedError).
       }
     }
   }
